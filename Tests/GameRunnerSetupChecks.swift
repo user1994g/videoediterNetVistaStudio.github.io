@@ -79,10 +79,13 @@ struct GameRunnerSetupChecks {
         precondition(client.managed && client.identifier != manualClient.identifier)
         precondition(client.identifier == managed.client()?.identifier)
         precondition(fm.contents(atPath: savedGame.path) == Data("fixture".utf8))
-        guard case .process(let play) = try client.launchPlan(for: .steamGame(101)),
+        guard case .process(let signIn) = try client.launchPlan(for: .steam),
+              case .process(let play) = try client.launchPlan(for: .steamGame(101)),
               case .process(let other) = try manualClient.launchPlan(for: .steamGame(101)) else {
             fatalError("Expected a Windows Steam command")
         }
+        precondition(matches(signIn.arguments.first, steam) && signIn.arguments.dropFirst() == ["steam://open/games"])
+        precondition(matches(signIn.environment["WINEPREFIX"], profile))
         precondition(matches(play.arguments.first, steam) && play.arguments.dropFirst() == ["-applaunch", "101"])
         precondition(matches(play.environment["WINEPREFIX"], profile))
         precondition(matches(other.arguments.first, manualSteam) && other.arguments.dropFirst() == ["-applaunch", "101"])
@@ -91,6 +94,10 @@ struct GameRunnerSetupChecks {
         precondition(managed.client() == nil, "A stale receipt should not make Steam playable")
         try fm.createSymbolicLink(at: steam, withDestinationURL: manualSteam)
         precondition(managed.client() == nil, "Steam redirected outside the managed profile")
+        do {
+            _ = try client.launchPlan(for: .steam)
+            fatalError("A stale sign-in button followed Steam into a different profile")
+        } catch GameRunnerError.missingSteam {}
         print("Game Runner managed setup fixture checks passed.")
 
         if CommandLine.arguments.count == 3 {

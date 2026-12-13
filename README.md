@@ -8,7 +8,7 @@ The combined website is maintained separately in [netvistastudio.io](https://git
 
 ## Public beta download
 
-**Mac release candidate: [1.4 Beta 8 — Game Runner](RELEASE_NOTES_BETA_8.md).** Apple Silicon only. Check [Releases](https://github.com/user1994g/videoediterNetVistaStudio.github.io/releases) for published builds. The other platforms remain on Beta 7.
+**Mac patch: [1.4 Beta 9 — Steam sign-in and library](RELEASE_NOTES_BETA_9.md).** Apple Silicon only. Check [Releases](https://github.com/user1994g/videoediterNetVistaStudio.github.io/releases) for published builds. The other platforms remain on Beta 7.
 
 Download **NetVista Studio 1.4 Beta 7** from the [GitHub Releases page](https://github.com/user1994g/videoediterNetVistaStudio.github.io/releases/tag/v1.4.0-beta.7). Downloads include macOS, Windows and Linux packages, an iPad IPA for AltStore Classic, and an Android APK for Samsung and other compatible devices. This is early beta software: keep backups. The first mobile editions focus on importing, previewing, trimming/reordering, saving and exporting videos; they do not include the desktop photo, modelling, game or advanced grading tools. See [Beta 7 release notes](RELEASE_NOTES_BETA_7.md) and [mobile installation/build instructions](MOBILE_RELEASE.md).
 
@@ -77,7 +77,7 @@ needed to start with Steam.
 
 1. On a new Mac, select **Windows games** or **Mac games**, then **Download &
    open Steam**. NetVista downloads the selected components and prepares Steam.
-   Already have Steam? Use **Sign in with Steam** or **Locate Steam…**. Verify
+   Already have Steam? Use **Open Steam / Sign in** or **Locate Steam…**. Verify
    any third-party [Sikarugir](https://github.com/Sikarugir-App/Sikarugir)
    wrapper before approving it. Use **Add Windows games…** to add Windows
    support alongside native Steam.
@@ -85,11 +85,17 @@ needed to start with Steam.
    client itself. If already signed in, Steam uses the active session. Switch
    accounts or sign out in Steam. NetVista does not ask for passwords, read
    Steam login files, or link the Steam account to a NetVista account.
-3. **Open Steam Library** opens your complete library in that client. The
-   NetVista list is local to the installation, not an account ownership list.
-   **All** includes cached game suggestions (even from other users of the same
-   installation); **Installed** shows games with completed install manifests.
-   Search by title, numeric App ID or official Steam store link.
+3. To see titles inside Game Runner, use **Sync my games…**. You can also do
+   this before installing Steam. Sign in on Steam Community in the temporary
+   window, verify the profile, choose **All Games**, clear any filters, then
+   select **Import games**. Only titles and app IDs shown there are imported.
+   The Steam website and the Steam desktop client have separate sessions.
+   **My games** is a snapshot, not proof of ownership. **Installed** shows
+   games on disk for any account using that installation. Re-sync after an
+   account change. **Clear list** or close Game Runner to forget the snapshot.
+   To sign out of the desktop client, use Steam itself. If Steam changes its
+   page layout or a game is missing, use **Open Steam / Sign in** to access
+   the client library, or paste a Steam store link or app ID into search.
 4. Click **Install…** and confirm in Steam. Return to Game Runner after
    installation or press **Refresh** (⌘R), then click **Play**. The same Steam
    client handles game access, downloads, updates and launch requests.
@@ -155,8 +161,14 @@ xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.
 xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
     AppUpdateService.swift GameRunnerRuntime.swift GameRunnerSteam.swift GameRunnerNativeSteam.swift \
     GameRunnerSetup.swift GameRunnerStartView.swift GameRunnerCatalog.swift GameRunnerLibraryView.swift \
-    GameRunnerWindow.swift Tests/GameRunnerStartChecks.swift -o "$runner_check_dir/StartChecks"
+    GameRunnerSteamGames.swift GameRunnerWindow.swift Tests/GameRunnerStartChecks.swift -o "$runner_check_dir/StartChecks"
 "$runner_check_dir/StartChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerRuntime.swift GameRunnerSteamGames.swift Tests/GameRunnerSyncChecks.swift -o "$runner_check_dir/SyncChecks"
+"$runner_check_dir/SyncChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    AppUpdateService.swift GameRunner*.swift Tests/GameRunnerFlowChecks.swift -o "$runner_check_dir/FlowChecks"
+"$runner_check_dir/FlowChecks"
 ```
 
 These checks cover launch arguments and local fixtures, not whether a specific

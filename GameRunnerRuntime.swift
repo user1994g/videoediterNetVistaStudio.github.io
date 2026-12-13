@@ -21,8 +21,10 @@ enum GameRunnerTarget {
     /// Do not pass free-form Steam URLs, paths or flags from a text field to a client.
     func steamArguments(mac: Bool = false) throws -> [String] {
         switch self {
-        case .steam: return []
-        case .steamLibrary: return ["steam://open/games"]
+        // Starting the executable with no arguments can leave Steam running
+        // in the background. Request the selected client's Library explicitly;
+        // Steam itself presents sign-in when it needs a session.
+        case .steam, .steamLibrary: return ["steam://open/games"]
         case .steamInstall(let id):
             guard id > 0 else { throw GameRunnerError.invalidAppID }
             return ["steam://install/\(id)"]
@@ -124,9 +126,12 @@ struct GameRunnerRuntime {
             guard Self.isValidProfileName(name), let attributes = try? directory.resourceValues(forKeys: keys),
                   attributes.isDirectory == true, attributes.isSymbolicLink != true,
                   Self.isFile(directory.appendingPathComponent(Self.profileMarker)) else { return nil }
+            // Recheck the profile boundary on every discovery, including the
+            // fresh lookup immediately before handing sign-in to steam.exe.
+            let profilePath = directory.resolvingSymlinksInPath().path + "/"
             let steamURL = ["drive_c/Program Files (x86)/Steam", "drive_c/Program Files/Steam"]
                 .flatMap { folder in ["steam.exe", "Steam.exe"].map { directory.appendingPathComponent(folder + "/" + $0) } }
-                .first(where: Self.isFile)
+                .first { Self.isFile($0) && $0.resolvingSymlinksInPath().path.hasPrefix(profilePath) }
             return GameRunnerBottle(name: name, steamURL: steamURL, directory: directory)
         }
         return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

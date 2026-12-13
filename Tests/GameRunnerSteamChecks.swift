@@ -55,7 +55,7 @@ struct GameRunnerSteamChecks {
         precondition(duplicates.filter { $0.identifier == native.identifier }.count == 1)
 
         let requests: [(GameRunnerTarget, String?, [String])] = [
-            (.steam, nil, []),
+            (.steam, "steam://open/games", ["steam://open/games"]),
             (.steamLibrary, "steam://open/games", ["steam://open/games"]),
             (.steamInstall(101), "steam://install/101", ["steam://install/101"]),
             (.steamGame(101), "steam://rungameid/101", ["-applaunch", "101"])

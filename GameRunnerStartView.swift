@@ -5,6 +5,7 @@ final class GameRunnerStartView: NSView {
     var onStart: ((GameRunnerSetup.Mode) -> Void)?
     var onCancel: (() -> Void)?
     var onLocate: (() -> Void)?
+    var onSync: (() -> Void)?
     var onReturn: (() -> Void)?
     private let choice = NSSegmentedControl(labels: ["Windows games", "Mac games"], trackingMode: .selectOne, target: nil, action: nil)
     private let headline = NSTextField(labelWithString: "Play your Steam games")
@@ -13,6 +14,7 @@ final class GameRunnerStartView: NSView {
     private let action = NSButton()
     private let back = NSButton()
     private let locate = NSButton()
+    private let sync = NSButton()
     private let progress = NSProgressIndicator()
     private let terms = NSButton()
     private var busy = false
@@ -61,6 +63,7 @@ final class GameRunnerStartView: NSView {
         action.heightAnchor.constraint(equalToConstant: 38).isActive = true
         action.widthAnchor.constraint(greaterThanOrEqualToConstant: 228).isActive = true
         configure(locate, "Locate existing Steam…", #selector(locateApp))
+        configure(sync, "Sync my games…", #selector(syncGames))
         configure(back, "Back to games", #selector(goBack))
         configure(terms, "Steam Subscriber Agreement ↗", #selector(steamTerms))
         terms.isBordered = false
@@ -73,7 +76,7 @@ final class GameRunnerStartView: NSView {
         progress.widthAnchor.constraint(equalToConstant: 324).isActive = true
         progress.isHidden = true
 
-        let links = NSStackView(views: [back, locate])
+        let links = NSStackView(views: [back, locate, sync])
         links.spacing = 12
         links.detachesHiddenViews = true
         let content = NSStackView(views: [headline, choice, descriptionLabel, progress, action, detail, links, terms])
@@ -101,6 +104,7 @@ final class GameRunnerStartView: NSView {
         guard !busy else { return }
         self.hasClient = hasClient
         back.isHidden = !hasClient
+        sync.isHidden = hasClient
         if let preferred { choice.selectedSegment = preferred == .mac ? 1 : 0 }
         updateChoice()
     }
@@ -123,6 +127,7 @@ final class GameRunnerStartView: NSView {
         headline.stringValue = "Getting Steam ready"
         choice.isHidden = true
         locate.isHidden = true
+        sync.isHidden = true
         back.isHidden = true
         descriptionLabel.stringValue = message
         detail.textColor = .secondaryLabelColor
@@ -137,6 +142,7 @@ final class GameRunnerStartView: NSView {
 
     func finish(error: Error?) {
         busy = false
+        sync.isHidden = hasClient
         choice.isHidden = false
         locate.isHidden = false
         back.isHidden = !hasClient
@@ -153,6 +159,7 @@ final class GameRunnerStartView: NSView {
 
     @objc private func start() { if busy { onCancel?() } else { onStart?(mode) } }
     @objc private func locateApp() { onLocate?() }
+    @objc private func syncGames() { onSync?() }
     @objc private func goBack() { onReturn?() }
     @objc private func steamTerms() {
         NSWorkspace.shared.open(URL(string: "https://store.steampowered.com/subscriber_agreement/")!)

@@ -52,6 +52,7 @@ CLANG_MODULE_CACHE_PATH="$CACHE_DIR" xcrun swiftc \
     -target arm64-apple-macos11.0 \
     -suppress-warnings \
     -framework Cocoa \
+    -framework WebKit \
     -framework Carbon \
     -framework AVKit \
     -framework AVFoundation \
@@ -98,6 +99,7 @@ CLANG_MODULE_CACHE_PATH="$CACHE_DIR" xcrun swiftc \
     GameRunnerStartView.swift \
     GameRunnerCatalog.swift \
     GameRunnerLibraryView.swift \
+    GameRunnerSteamGames.swift \
     GameRunnerWindow.swift \
     AutoClicker.swift \
     AutoClickerHotkey.swift \

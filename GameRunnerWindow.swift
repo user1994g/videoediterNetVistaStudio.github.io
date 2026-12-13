@@ -4,8 +4,12 @@ import UniformTypeIdentifiers
 final class GameRunnerWindowController: NSWindowController {
     private let runner = GameRunnerViewController()
 
-    init(discover: @escaping (URL?, URL?) -> [GameRunnerSteamClient] = GameRunnerSteamClient.discover) {
+    init(discover: ((URL?, URL?) -> [GameRunnerSteamClient])? = nil,
+         launch: ((GameRunnerSteamClient, GameRunnerTarget) -> Void)? = nil,
+         sync: ((NSWindow, @escaping ([GameRunnerSteamGame]?) -> Void) -> Void)? = nil) {
         runner.discover = discover
+        runner.launchOverride = launch
+        runner.syncOverride = sync
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 972, height: 674),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -29,7 +33,13 @@ final class GameRunnerWindowController: NSWindowController {
 }
 
 private final class GameRunnerViewController: NSViewController {
-    var discover = GameRunnerSteamClient.discover
+    var discover: ((URL?, URL?) -> [GameRunnerSteamClient])?
+    var launchOverride: ((GameRunnerSteamClient, GameRunnerTarget) -> Void)?
+    var syncOverride: ((NSWindow, @escaping ([GameRunnerSteamGame]?) -> Void) -> Void)?
+    private var importer: GameRunnerSteamGames?
+    private var games: [GameRunnerSteamGame]?
+    private var gamesClientID: String?
+    private let clear = NSButton()
     private static let selectedRuntimeKey = "GameRunnerWineExecutable"
     private static let selectedProfileKey = "GameRunnerWineProfile"
     private static let runtimeDownload = URL(string: "https://github.com/Gcenx/macOS_Wine_builds/releases")!
@@ -95,6 +105,7 @@ private final class GameRunnerViewController: NSViewController {
         startView.onStart = { [weak self] mode in self?.prepareSteam(mode) }
         startView.onCancel = { [weak self] in self?.setup.cancel() }
         startView.onLocate = { [weak self] in self?.chooseSteamApp() }
+        startView.onSync = { [weak self] in self?.syncGames() }
         startView.onReturn = { [weak self] in
             self?.addingClient = false
             self?.showClient()
@@ -104,20 +115,27 @@ private final class GameRunnerViewController: NSViewController {
         style(clientLabel, size: 13, weight: .medium, tint: 0xbac5d4)
         clientLabel.lineBreakMode = .byTruncatingMiddle
         clientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        configure(openSteam, "Sign in with Steam", action: #selector(signIn), primary: true)
+        configure(openSteam, "Open Steam / Sign in", action: #selector(signIn))
         openSteam.toolTip = "Open the Steam client. Steam handles your login and Steam Guard."
-        configure(libraryButton, "Open Steam Library", action: #selector(fullLibrary))
-        libraryButton.toolTip = "Browse your complete account library in the selected Steam client."
+        configure(libraryButton, "Sync my games…", action: #selector(syncGames), primary: true)
+        libraryButton.toolTip = "Sign in on Steam Community and import your displayed games for this window."
+        configure(clear, "Clear list", action: #selector(clearGames))
+        clear.toolTip = "Forget the imported titles on this Mac. This won’t uninstall games or sign out of Steam."
         let locateSteam = button("Locate Steam…", action: #selector(chooseSteamApp))
         let steamHeader = row([label("Steam", size: 17, weight: .semibold), clientPicker, clientLabel, spacer(),
-                               libraryButton, openSteam], spacing: 10)
+                               openSteam, libraryButton], spacing: 10)
         steamHeader.detachesHiddenViews = true
         style(sourceDescription, size: 12, tint: 0xbac5d4)
         sourceDescription.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let account = panel([steamHeader, row([sourceDescription, spacer(), addClient, locateSteam], spacing: 8)],
+        let account = panel([steamHeader, row([sourceDescription, spacer(), clear, addClient, locateSteam], spacing: 8)],
                             spacing: 6, margin: 15)
-        let hint = note("Cached titles can include games you don’t own. Steam checks your licence when you install or play.")
-        library.onRequest = { [weak self] target, title in self?.sendToSteam(target, title: title) }
+        let hint = note("My games is a snapshot. Installed includes local games from any account. Steam checks access when you play.")
+        library.onSync = { [weak self] in self?.syncGames() }
+        library.onRequest = { [weak self] target, title in
+            guard let self else { return }
+            if self.selectedClient == nil { self.addInstallation() }
+            else { self.sendToSteam(target, title: title) }
+        }
         gamesPage = column([account, library, hint], spacing: 15)
         library.heightAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
 
@@ -199,6 +217,18 @@ private final class GameRunnerViewController: NSViewController {
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(returnedToRunner(_:)),
             name: NSWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(closed(_:)),
+            name: NSWindow.willCloseNotification, object: nil)
+    }
+
+    @objc private func closed(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === view.window else { return }
+        importer?.stop()
+        games = nil
+        gamesClientID = nil
+        launchToken = nil
+        addingClient = false
+        library.reload(nil)
     }
 
     @objc private func returnedToRunner(_ notification: Notification) {
@@ -233,7 +263,7 @@ private final class GameRunnerViewController: NSViewController {
         guard !setup.busy else { return }
         lastRefresh = Date()
         let path = UserDefaults.standard.string(forKey: Self.selectedRuntimeKey)
-        runtime = GameRunnerRuntime.detect(preferredURL: path.map { URL(fileURLWithPath: $0) })
+        runtime = discover == nil ? GameRunnerRuntime.detect(preferredURL: path.map { URL(fileURLWithPath: $0) }) : nil
         populateRuntime()
     }
 
@@ -276,9 +306,14 @@ private final class GameRunnerViewController: NSViewController {
     private func loadClients(preferred: String? = nil) {
         let previous = preferred ?? selectedClient?.identifier ?? UserDefaults.standard.string(forKey: Self.preferredClientKey)
         let custom = UserDefaults.standard.string(forKey: Self.customAppKey).map { URL(fileURLWithPath: $0) }
-        let mac = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.valvesoftware.steam")
-        clients = discover(mac, custom)
-        if let managed = GameRunnerManagedSteam.shared.client() { clients.insert(managed, at: 0) }
+        if let discover {
+            clients = discover(nil, nil)
+        } else {
+            let mac = NSRunningApplication.runningApplications(withBundleIdentifier: "com.valvesoftware.steam")
+                .first?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.valvesoftware.steam")
+            clients = GameRunnerSteamClient.discover(macApp: mac, customApp: custom)
+            if let managed = GameRunnerManagedSteam.shared.client() { clients.insert(managed, at: 0) }
+        }
         if let runtime {
             clients += bottles.compactMap { GameRunnerSteamClient.profile($0, using: runtime) }
         }
@@ -303,22 +338,30 @@ private final class GameRunnerViewController: NSViewController {
         showClient()
     }
 
-    private func showClient() {
+    private func showClient(showGames: Bool = false) {
         let client = selectedClient
+        if let id = gamesClientID, client?.identifier != id {
+            games = nil
+            gamesClientID = nil
+            library.reload(nil)
+        } else if games != nil { gamesClientID = client?.identifier }
         let inGames = pages.selectedSegment == 0
-        let needsClient = client == nil || addingClient
+        let needsClient = (client == nil && games == nil) || addingClient
         startView.isHidden = !inGames || !needsClient
         gamesPage.isHidden = !inGames || needsClient
         if needsClient {
-            startView.configureForNextLaunch(hasClient: client != nil)
+            startView.configureForNextLaunch(hasClient: client != nil || games != nil)
             report("Your Steam password stays with Steam. NetVista doesn’t store it.")
             return
         }
         clientPicker.toolTip = client?.location
+        openSteam.isHidden = client == nil
+        clear.isHidden = games == nil
         addClient.isHidden = clients.contains { $0.managed } && clients.contains { $0.platform == "macos" }
         addClient.title = client?.platform == "macos" ? "Add Windows games…" : "Add Steam…"
-        sourceDescription.stringValue = "Sign in or switch accounts in Steam."
-        library.reload(client)
+        sourceDescription.stringValue = games.map { "Imported titles: \($0.count)  ·  Sync again after switching accounts." }
+            ?? "Sync your list here. Sign in to the Steam app separately to play."
+        library.reload(client, games: games, showGames: showGames)
         if let client {
             report(client.managed ? "Windows games   ·   Managed by NetVista" : "\(client.title)   ·   \(client.location)")
         }
@@ -483,7 +526,7 @@ private final class GameRunnerViewController: NSViewController {
 
     @objc private func addInstallation() {
         addingClient = true
-        startView.configureForNextLaunch(hasClient: selectedClient != nil,
+        startView.configureForNextLaunch(hasClient: selectedClient != nil || games != nil,
             preferred: selectedClient?.platform == "macos" ? .windows : .mac)
         showClient()
     }
@@ -531,8 +574,32 @@ private final class GameRunnerViewController: NSViewController {
         sendToSteam(.steam, title: "Steam sign-in")
     }
 
-    @objc private func fullLibrary() {
-        sendToSteam(.steamLibrary, title: "Steam Library")
+    @objc private func syncGames() {
+        guard !setup.busy, importer == nil, let window = view.window, window.attachedSheet == nil else { return }
+        let clientID = selectedClient?.identifier
+        let finish: ([GameRunnerSteamGame]?) -> Void = { [weak self] list in
+            guard let self else { return }
+            self.importer = nil
+            guard let list, self.selectedClient?.identifier == clientID else { return }
+            self.games = list
+            self.gamesClientID = clientID
+            self.addingClient = false
+            self.showClient(showGames: true)
+            self.report(clientID == nil ? "Choose a title to set up Steam on this Mac."
+                        : "Synced from Steam Community. Use the same account in the Steam app to play.")
+        }
+        if let syncOverride { syncOverride(window, finish); return }
+        let sheet = GameRunnerSteamGames()
+        importer = sheet
+        sheet.present(in: window, completion: finish)
+    }
+
+    @objc private func clearGames() {
+        games = nil
+        gamesClientID = nil
+        library.reload(nil)
+        showClient()
+        report("Imported list cleared. Sign out in the Steam app if you share this Mac.")
     }
 
     private func sendToSteam(_ target: GameRunnerTarget, title: String) {
@@ -555,6 +622,7 @@ private final class GameRunnerViewController: NSViewController {
     }
 
     private func request(_ target: GameRunnerTarget, title: String, client: GameRunnerSteamClient) {
+        if let launchOverride { launchOverride(client, target); return }
         let token = UUID()
         launchToken = token
         do {
@@ -563,15 +631,27 @@ private final class GameRunnerViewController: NSViewController {
             case .mac(let app, let link):
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
-                let completion: (NSRunningApplication?, Error?) -> Void = { [weak self] _, error in
-                    guard let error else { return }
+                let completion: (NSRunningApplication?, Error?) -> Void = { [weak self] running, error in
                     DispatchQueue.main.async {
-                        guard self?.launchToken == token else { return }
-                        self?.report("Steam could not open: \(error.localizedDescription)", failed: true)
+                        guard let self, self.launchToken == token, self.selectedClient?.identifier == client.identifier else { return }
+                        if let error {
+                            self.report("Steam could not open: \(error.localizedDescription)", failed: true)
+                        } else if let running {
+                            running.unhide()
+                            running.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                        }
                     }
                 }
                 if let link {
-                    NSWorkspace.shared.open([link], withApplicationAt: app, configuration: config, completionHandler: completion)
+                    NSWorkspace.shared.open([link], withApplicationAt: app, configuration: config) { [weak self] running, error in
+                        guard case .steam = target, error != nil else { return completion(running, error) }
+                        // A new Steam bootstrapper may not yet handle Library links.
+                        // Retry the same app, never the system-wide steam:// handler.
+                        DispatchQueue.main.async {
+                            guard self?.launchToken == token, self?.selectedClient?.identifier == client.identifier else { return }
+                            NSWorkspace.shared.openApplication(at: app, configuration: config, completionHandler: completion)
+                        }
+                    }
                 } else {
                     NSWorkspace.shared.openApplication(at: app, configuration: config, completionHandler: completion)
                 }
@@ -586,7 +666,7 @@ private final class GameRunnerViewController: NSViewController {
                 }
             }
             switch target {
-            case .steam: report("Complete sign-in in Steam. If already signed in, open your library there.")
+            case .steam: report("Finish signing in to play in Steam. Use Sync my games to import your list here.")
             case .steamInstall: report("Installation requested for \(title). Confirm in Steam, then return here.")
             default: report("Sent \(title) to \(client.title). Check Steam for any prompts.")
             }

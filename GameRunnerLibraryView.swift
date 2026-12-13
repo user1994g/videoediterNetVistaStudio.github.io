@@ -55,22 +55,24 @@ private final class GameRunnerRow: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ entry: GameRunnerEntry, root: URL) {
+    func show(_ entry: GameRunnerEntry, root: URL?) {
         name.stringValue = entry.game.name
         name.toolTip = entry.game.name
-        let source = entry.installed ? "Installed" : "Steam cache"
+        let source = entry.installed ? "Installed here" : "Not installed here"
         detail.stringValue = "\(source)   ·   App ID \(entry.game.appID)"
-        action.title = entry.installed ? "Play" : "Install…"
+        action.title = root == nil ? "Set up Steam" : (entry.installed ? "Play" : "Install…")
         action.bezelColor = entry.installed ? .systemGreen : nil
         action.setAccessibilityLabel("\(action.title) \(entry.game.name)")
         let id = entry.game.appID
+        representedKey = nil
+        cover.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil)
+        guard let root else { return }
         let key = "\(root.path)/\(id)" as NSString
         representedKey = key
         if let image = Self.thumbnails.object(forKey: key) {
             cover.image = image
             return
         }
-        cover.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil)
         Self.loader.async { [weak self] in
             guard let url = GameRunnerCatalog.artwork(at: root, appID: id),
                   let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -91,28 +93,35 @@ private final class GameRunnerRow: NSTableCellView {
 
 final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     var onRequest: ((GameRunnerTarget, String) -> Void)?
+    var onSync: (() -> Void)?
     private let table = NSTableView()
-    private let scope = NSSegmentedControl(labels: ["All", "Installed"], trackingMode: .selectOne, target: nil, action: nil)
+    private let scope = NSSegmentedControl(labels: ["My games", "Installed"], trackingMode: .selectOne, target: nil, action: nil)
     private let search = NSSearchField()
     private let count = NSTextField(labelWithString: "")
     private let empty = NSTextField(wrappingLabelWithString: "")
+    private let message = NSStackView()
+    private let sync = NSButton()
     private let manualPlay = NSButton()
     private let manualInstall = NSButton()
     private let spinner = NSProgressIndicator()
     private let scanner = DispatchQueue(label: "studio.runner.steam", qos: .userInitiated)
     private var generation = UUID()
     private var client: GameRunnerSteamClient?
-    private var entries: [GameRunnerEntry] = []
+    private var local: [GameRunnerEntry] = []
+    private var synced: [GameRunnerEntry]?
+    private var installedIDs = Set<UInt32>()
     private var filtered: [GameRunnerEntry] = []
     private var loading = false
     private var requestedID: UInt32? { GameRunnerRuntime.steamAppID(from: search.stringValue) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        scope.selectedSegment = 0
+        scope.selectedSegment = 1
         scope.target = self
         scope.action = #selector(filter)
         scope.setAccessibilityLabel("Filter games")
+        scope.setToolTip("Games from your last Steam sync", forSegment: 0)
+        scope.setToolTip("Games installed here, including those installed by other Steam users", forSegment: 1)
         search.placeholderString = "Search games, paste a Steam link or ID"
         search.setAccessibilityLabel("Search games, Steam store link or App ID")
         search.target = self
@@ -134,7 +143,7 @@ final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDel
             button.isHidden = true
         }
         let tools = NSStackView(views: [scope, count, spinner, NSView(), search, manualInstall, manualPlay])
-        tools.spacing = 10
+        tools.spacing = 8
         tools.detachesHiddenViews = true
         let width = search.widthAnchor.constraint(equalToConstant: 310)
         width.priority = .defaultHigh
@@ -166,7 +175,17 @@ final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDel
         empty.alignment = .center
         empty.font = .systemFont(ofSize: 14, weight: .medium)
         empty.textColor = .secondaryLabelColor
-        for item in [tools, scroll, empty] {
+        sync.title = "Sync my games"
+        sync.target = self
+        sync.action = #selector(syncGames)
+        sync.bezelStyle = .rounded
+        sync.isHidden = true
+        message.orientation = .vertical
+        message.alignment = .centerX
+        message.spacing = 12
+        message.addArrangedSubview(empty)
+        message.addArrangedSubview(sync)
+        for item in [tools, scroll, message] {
             item.translatesAutoresizingMaskIntoConstraints = false
             addSubview(item)
         }
@@ -174,41 +193,54 @@ final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDel
             tools.leadingAnchor.constraint(equalTo: leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: trailingAnchor),
             tools.topAnchor.constraint(equalTo: topAnchor),
-            search.widthAnchor.constraint(greaterThanOrEqualToConstant: 215),
+            search.widthAnchor.constraint(greaterThanOrEqualToConstant: 165),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 12),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            empty.widthAnchor.constraint(equalTo: scroll.widthAnchor, multiplier: 0.75),
-            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
-            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
+            empty.widthAnchor.constraint(equalTo: scroll.widthAnchor, multiplier: 0.86),
+            message.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            message.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func reload(_ client: GameRunnerSteamClient?) {
+    /// A missing snapshot is different from a successful sync of an empty library.
+    /// Never infer ownership from installation manifests or store-page caches.
+    func reload(_ client: GameRunnerSteamClient?, games: [GameRunnerSteamGame]? = nil, showGames: Bool = false) {
         let token = UUID()
         generation = token
-        if client?.identifier != self.client?.identifier {
+        let changed = client?.identifier != self.client?.identifier
+        let hasSource = client != nil || games != nil
+        if changed || showGames || client == nil || (games == nil && synced != nil) {
             search.stringValue = ""
-            scope.selectedSegment = 0
-            entries = []
+            scope.selectedSegment = games == nil ? 1 : 0
         }
+        // Clear the previous account immediately, including during an in-flight scan.
+        local = []
+        synced = nil
+        installedIDs = []
         self.client = client
-        loading = client != nil
-        search.isEnabled = loading
-        scope.isEnabled = loading
+        loading = hasSource
+        search.isEnabled = hasSource
+        scope.isEnabled = client != nil
         filter()
-        guard let client else { spinner.stopAnimation(nil); return }
+        guard hasSource else { spinner.stopAnimation(nil); return }
         spinner.startAnimation(nil)
         scanner.async { [weak self] in
-            let installed = client.installedGames()
-            let cached = GameRunnerCatalog.cachedGames(at: client.root, platform: client.platform)
-            let entries = GameRunnerEntry.library(installed: installed, cached: cached)
+            let local = (client?.installedGames() ?? []).map { GameRunnerEntry(game: $0, installed: true) }
+            let ids = Set(local.map { $0.game.appID })
+            var seen = Set<UInt32>()
+            let synced = games?.compactMap { game -> GameRunnerEntry? in
+                guard game.appID > 0, seen.insert(game.appID).inserted else { return nil }
+                return GameRunnerEntry(game: game, installed: ids.contains(game.appID))
+            }
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
-                self.entries = entries
+                self.local = local
+                self.installedIDs = ids
+                self.synced = synced
                 self.loading = false
                 self.spinner.stopAnimation(nil)
                 self.filter()
@@ -220,25 +252,37 @@ final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDel
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = requestedID
         let term = id.map(String.init) ?? query
-        filtered = entries.filter { $0.matches(term, installedOnly: scope.selectedSegment == 1) }
+        let games = scope.selectedSegment == 0
+        let entries = games ? (synced ?? []) : local
+        filtered = entries.filter { $0.matches(term, installedOnly: false) }
         count.stringValue = filtered.count == 1 ? "1 game" : "\(filtered.count) games"
         manualPlay.isHidden = client == nil || id == nil
-        manualInstall.isHidden = manualPlay.isHidden || entries.contains { $0.installed && $0.game.appID == id }
+        manualInstall.isHidden = manualPlay.isHidden || loading || id.map(installedIDs.contains) == true
         table.reloadData()
-        empty.isHidden = !filtered.isEmpty
-        if client == nil {
-            empty.stringValue = "Install Steam for Mac or set up Windows Steam to start playing."
+        message.isHidden = !filtered.isEmpty
+        sync.isHidden = !search.isEnabled || loading || !filtered.isEmpty || !query.isEmpty || onSync == nil
+            || (!games && synced != nil)
+        if !search.isEnabled {
+            empty.stringValue = "Add or locate Steam to see your games."
         } else if loading {
             empty.stringValue = "Looking for games…"
+        } else if !query.isEmpty && client == nil {
+            empty.stringValue = "No matches in My games. Try another title or App ID."
         } else if !query.isEmpty {
             empty.stringValue = id == nil ? "No matches. Try a Steam store link or numeric App ID."
                 : "Not listed here. Use the buttons above to send this ID to Steam."
-        } else if scope.selectedSegment == 1 {
-            empty.stringValue = "No installed games found for this client.\nOpen your Steam library to install one."
+        } else if !games {
+            empty.stringValue = "No games installed here.\n" + (synced == nil
+                ? "Sync your Steam library to choose a game to install."
+                : "Open My games or the Steam Library to install a game.")
+        } else if synced == nil {
+            empty.stringValue = "Sync your Steam library to see your games.\nInstalled shows local games from any Steam account."
         } else {
-            empty.stringValue = "Sign in and pick a game in your Steam library.\nReturn here after installation to play it."
+            empty.stringValue = "No games were returned by the last sync.\nCheck the account in Steam and try again."
         }
     }
+
+    @objc private func syncGames() { onSync?() }
 
     func focusSearch() {
         if search.isEnabled { window?.makeFirstResponder(search) }
@@ -247,11 +291,11 @@ final class GameRunnerLibraryView: NSView, NSTableViewDataSource, NSTableViewDel
     func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard filtered.indices.contains(row), let client else { return nil }
+        guard filtered.indices.contains(row) else { return nil }
         let key = NSUserInterfaceItemIdentifier("steamGame")
         let cell = table.makeView(withIdentifier: key, owner: self) as? GameRunnerRow ?? GameRunnerRow(frame: .zero)
         cell.identifier = key
-        cell.show(filtered[row], root: client.root)
+        cell.show(filtered[row], root: client?.root)
         cell.action.target = self
         cell.action.action = #selector(rowAction(_:))
         return cell
