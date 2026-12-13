@@ -10,6 +10,13 @@ private final class MemoryStore: StudioSessionStore {
     func save(_ data: Data) throws { if failSave { throw URLError(.cannotWriteToFile) }; self.data = data }
     func clear() throws { data = nil }
 }
+private final class DelayedStore: StudioSessionStore {
+    let releaseLoad = DispatchSemaphore(value:0)
+    var data: Data?
+    func load() throws -> Data? { releaseLoad.wait(); return data }
+    func save(_ data: Data) throws { self.data = data }
+    func clear() throws { data = nil }
+}
 private func sessionData(expiry: TimeInterval, refresh: String = "refresh-1") -> Data {
     try! JSONSerialization.data(withJSONObject: ["access_token":"access", "refresh_token":refresh,
         "expires_at":expiry, "expires_in":3600, "user":["id":"user-1", "email":"test@example.invalid"]])
@@ -93,5 +100,25 @@ private func sessionData(expiry: TimeInterval, refresh: String = "refresh-1") ->
         precondition(locked.session == nil && !locked.busy && lockedStore.interactiveSaves == 0)
         print("PASS: locked Keychain startup stays signed out without an interactive save")
         print("PASS: restart restores saved session and verifies against server immediately")
+
+        let delayedStore = DelayedStore(); delayedStore.data = sessionData(expiry:50_000)
+        var delayedRequests = 0
+        let delayed = StudioAccount(store:delayedStore,transport: { _,_ in delayedRequests += 1 })
+        let begin = Date()
+        delayed.start(asynchronously:true,restoreTimeout:0.02)
+        precondition(Date().timeIntervalSince(begin) < 0.1 && delayed.busy && delayed.session == nil)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.06))
+        precondition(!delayed.busy && delayed.session == nil && delayedRequests == 0)
+        delayedStore.releaseLoad.signal()
+        RunLoop.main.run(until:Date().addingTimeInterval(0.06))
+        precondition(delayed.session == nil && delayedRequests == 0,"A timed-out restore must never sign a user in late")
+
+        let raceStore = DelayedStore(); raceStore.data = sessionData(expiry:50_000)
+        let restart = StudioAccount(store:raceStore,transport: { _,_ in preconditionFailure("Late restore must not verify a signed-out account") })
+        restart.start(asynchronously:true,restoreTimeout:1)
+        restart.signOut(); raceStore.releaseLoad.signal()
+        RunLoop.main.run(until:Date().addingTimeInterval(0.06))
+        precondition(restart.session == nil && !restart.busy)
+        print("PASS: blocked Keychain cannot freeze startup, bounded restore stays signed out, late restore cannot undo timeout/sign-out")
     }
 }

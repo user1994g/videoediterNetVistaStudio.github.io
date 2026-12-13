@@ -1,4 +1,12 @@
-import Cocoa
+#if canImport(AppKit)
+import AppKit
+private typealias GameNativeColour = NSColor
+private typealias GameNativeScalar = CGFloat
+#else
+import UIKit
+private typealias GameNativeColour = UIColor
+private typealias GameNativeScalar = Float
+#endif
 import SceneKit
 import SceneKit.ModelIO
 import ModelIO
@@ -81,8 +89,9 @@ enum GameModelImporter {
     }
 }
 
-/// Real weighted skeletal deformation. Each vertex blends its four nearest bone segments.
-/// Fitted joints are saved; binding is deterministic and rebuilt from the portable mesh.
+/// Real skeletal deformation. Generated people retain exact part assignments;
+/// imported meshes blend four nearby bone segments. Native and exported games
+/// share the same portable binding and editable animation samples.
 final class GameRigRenderer {
     let root = SCNNode()
     private var bones: [SCNNode] = []
@@ -98,46 +107,54 @@ final class GameRigRenderer {
         }
         let vertices = stride(from:0,to:mesh.positions.count,by:3).map { SCNVector3(mesh.positions[$0],mesh.positions[$0+1],mesh.positions[$0+2]) }
         let uv = stride(from:0,to:mesh.uv.count,by:2).map { CGPoint(x:Double(mesh.uv[$0]),y:Double(mesh.uv[$0+1])) }
-        let geometry = SCNGeometry(sources:[SCNGeometrySource(vertices:vertices),SCNGeometrySource(textureCoordinates:uv)],elements:[SCNGeometryElement(indices:Array(0..<Int32(vertices.count)),primitiveType:.triangles)])
-        geometry.materials = [material]
-        var weights: [Float] = [], indices: [UInt16] = []
-        func point(_ j:GameRigJoint) -> SIMD3<Float> { SIMD3(Float(j.x),Float(j.y),Float(j.z)) }
-        for vertex in vertices {
-            let p = SIMD3(Float(vertex.x),Float(vertex.y),Float(vertex.z))
-            var distances: [(Int,Float)] = []
-            for (i,joint) in rig.joints.enumerated() {
-                let a = point(joint)
-                var distance = Float.greatestFiniteMagnitude
-                for child in rig.joints where child.parent == i {
-                    let vector = point(child)-a
-                    let denominator: Float = max(0.000001,simd_length_squared(vector))
-                    let t: Float = max(0,min(1,simd_dot(p-a,vector)/denominator))
-                    distance = min(distance,simd_length_squared(p-(a+vector*t)))
-                }
-                if distance == Float.greatestFiniteMagnitude { distance = simd_length_squared(p-a) }
-                distances.append((i,distance))
-            }
-            distances.sort { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }
-            distances = Array(distances.prefix(4))
-            let raw = distances.map { 1 / pow(max(0.00001,$0.1),2) }; let sum = raw.reduce(0,+)
-            indices += distances.map { UInt16($0.0) }; weights += raw.map { $0/sum }
-            for _ in distances.count..<4 { indices.append(0); weights.append(0) }
+        // Triangle meshes have independent vertices. Explicit outward facet
+        // normals give the low-poly person readable lighting on every platform.
+        var normals: [SCNVector3] = []
+        for i in stride(from:0,to:vertices.count,by:3) {
+            let a = SIMD3<Float>(Float(vertices[i].x),Float(vertices[i].y),Float(vertices[i].z))
+            let b = SIMD3<Float>(Float(vertices[i+1].x),Float(vertices[i+1].y),Float(vertices[i+1].z))
+            let c = SIMD3<Float>(Float(vertices[i+2].x),Float(vertices[i+2].y),Float(vertices[i+2].z))
+            let cross = simd_cross(b-a,c-a)
+            let n = simd_length_squared(cross) > 0.0000000001 ? simd_normalize(cross) : SIMD3<Float>(0,1,0)
+            normals += [SCNVector3(n.x,n.y,n.z),SCNVector3(n.x,n.y,n.z),SCNVector3(n.x,n.y,n.z)]
         }
+        let geometry = SCNGeometry(sources:[SCNGeometrySource(vertices:vertices),SCNGeometrySource(normals:normals),SCNGeometrySource(textureCoordinates:uv)],elements:[SCNGeometryElement(indices:Array(0..<Int32(vertices.count)),primitiveType:.triangles)])
+        geometry.materials = [material]
+        let binding = GameSkinBinding.make(mesh:mesh,rig:rig)
+        let weights = binding.weights, indices = binding.indices
         let weightSource = SCNGeometrySource(data:weights.withUnsafeBytes { Data($0) },semantic:.boneWeights,vectorCount:vertices.count,usesFloatComponents:true,componentsPerVector:4,bytesPerComponent:4,dataOffset:0,dataStride:16)
         let indexSource = SCNGeometrySource(data:indices.withUnsafeBytes { Data($0) },semantic:.boneIndices,vectorCount:vertices.count,usesFloatComponents:false,componentsPerVector:4,bytesPerComponent:2,dataOffset:0,dataStride:8)
-        let inverses = rig.joints.map { NSValue(scnMatrix4:SCNMatrix4MakeTranslation(-$0.x,-$0.y,-$0.z)) }
+        let inverses = rig.joints.map { NSValue(scnMatrix4:SCNMatrix4MakeTranslation(GameNativeScalar(-$0.x),GameNativeScalar(-$0.y),GameNativeScalar(-$0.z))) }
         let body = SCNNode(geometry:geometry)
         body.skinner = SCNSkinner(baseGeometry:geometry,bones:bones,boneInverseBindTransforms:inverses,boneWeights:weightSource,boneIndices:indexSource)
         body.skinner?.skeleton = skeleton; body.skinner?.baseGeometryBindTransform = SCNMatrix4Identity; root.addChildNode(body)
     }
     func pose(time:Double, walking:Bool) {
         root.childNode(withName:"rig-guides",recursively:false)?.isHidden = walking
+        if rig.selectedClip != nil {
+            if walking { poseAnimation(time:time,clipID:rig.activeClipID) }
+            else if let idle = rig.clips?.first(where: { $0.name.caseInsensitiveCompare("Idle") == .orderedSame }) {
+                poseRotations(idle.sample(time:time,jointCount:rig.joints.count))
+            } else { poseRotations([GameJointRotation](repeating:GameJointRotation(),count:bones.count)) }
+            return
+        }
         let swing = walking ? sin(time * rig.speed * .pi * 2) * rig.stride * .pi / 180 : 0
         for (i,joint) in rig.joints.enumerated() {
             let sign = joint.name.hasPrefix("Left") ? 1.0 : -1.0
             let value = joint.name.contains("thigh") ? swing*sign : joint.name.contains("knee") ? max(0,-swing*sign)*0.7 : joint.name.contains("arm") ? -swing*sign : 0
-            bones[i].eulerAngles.x = value
-            bones[i].eulerAngles.z = walking && joint.name.contains("arm") ? -sign * .pi/2 : 0
+            bones[i].eulerAngles.x = GameNativeScalar(value)
+            bones[i].eulerAngles.z = GameNativeScalar(walking && joint.name.contains("arm") ? -sign * .pi/2 : 0)
+        }
+    }
+    func poseAnimation(time: Double, clipID: UUID? = nil) {
+        poseRotations(rig.samplePose(time:time,clipID:clipID))
+    }
+    /// Preview a pose before adding a keyframe. This touches only the render
+    /// nodes, never the project's rest joints or saved animation data.
+    func poseRotations(_ rotations: [GameJointRotation]) {
+        for i in bones.indices {
+            let r = rotations.indices.contains(i) ? rotations[i] : GameJointRotation()
+            bones[i].eulerAngles = SCNVector3(GameNativeScalar(r.x * .pi/180),GameNativeScalar(r.y * .pi/180),GameNativeScalar(r.z * .pi/180))
         }
     }
     func guides(selected:Int?) {
@@ -152,12 +169,12 @@ final class GameRigRenderer {
                     let line = SCNNode(geometry:SCNCylinder(radius:0.004,height:CGFloat(length)))
                     line.position = SCNVector3((j.x+p.x)/2,(j.y+p.y)/2,(j.z+p.z)/2)
                     line.simdOrientation = simd_quatf(from:SIMD3<Float>(0,1,0),to:simd_normalize(vector))
-                    let material = SCNMaterial(); material.diffuse.contents = NSColor.systemTeal; material.lightingModel = .constant; material.readsFromDepthBuffer = false; material.writesToDepthBuffer = false
+                    let material = SCNMaterial(); material.diffuse.contents = GameNativeColour.systemTeal; material.lightingModel = .constant; material.readsFromDepthBuffer = false; material.writesToDepthBuffer = false
                     line.geometry?.materials = [material]; line.renderingOrder = 99; guides.addChildNode(line)
                 }
             }
-            let node = SCNNode(geometry:SCNSphere(radius:0.012)); node.position = SCNVector3(j.x,j.y,j.z)
-            let material = SCNMaterial(); material.diffuse.contents = i == selected ? NSColor.systemOrange : NSColor.systemTeal; material.lightingModel = .constant; material.readsFromDepthBuffer = false; material.writesToDepthBuffer = false; node.geometry?.materials = [material]; node.renderingOrder = 100; guides.addChildNode(node)
+            let node = SCNNode(geometry:SCNSphere(radius:0.012)); node.name = "rig-joint-\(i)"; node.position = SCNVector3(j.x,j.y,j.z)
+            let material = SCNMaterial(); material.diffuse.contents = i == selected ? GameNativeColour.systemOrange : GameNativeColour.systemTeal; material.lightingModel = .constant; material.readsFromDepthBuffer = false; material.writesToDepthBuffer = false; node.geometry?.materials = [material]; node.renderingOrder = 100; guides.addChildNode(node)
         }
     }
 }

@@ -11,6 +11,12 @@ import Cocoa
             controller.checkEditingAndPlay()
             try controller.checkWorkflowFeatures()
             try controller.checkCharacterFeatures()
+            try controller.checkPersonWorkflow()
+            try controller.checkScenesWorkflow()
+            try controller.checkCPlusPlusWorkflow()
+            try controller.checkCodeEntryPoints()
+            try controller.checkEasyPlayerWorkflow()
+            try controller.checkPresentationWorkflow()
             for (width, height) in [(1280,840), (1100,680)] {
                 window.setContentSize(NSSize(width: width, height: height)); window.layoutIfNeeded(); controller.view.layoutSubtreeIfNeeded()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))

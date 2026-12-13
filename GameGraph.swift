@@ -70,11 +70,19 @@ struct GameCharacterRig: Codable, Equatable {
     var joints: [GameRigJoint]
     var speed: Double = 1.8
     var stride: Double = 30
+    /// Optional so projects saved before Character Studio still decode unchanged.
+    var clips: [GameAnimationClip]?
+    var activeClipID: UUID?
     func validate() throws {
         guard joints.count > 0, joints.count <= 64, speed.isFinite, (0.1...10).contains(speed), stride.isFinite, (0...90).contains(stride) else { throw GameProjectError.invalid("Invalid character rig settings.") }
+        guard Set(joints.map(\.name)).count == joints.count else { throw GameProjectError.invalid("Give every rig joint a unique name.") }
         for (i,j) in joints.enumerated() {
-            guard j.parent.map({ $0 >= 0 && $0 < i }) ?? true, [j.x,j.y,j.z].allSatisfy({ $0.isFinite && abs($0) <= 10 }), !j.name.isEmpty else { throw GameProjectError.invalid("Invalid joint hierarchy or position.") }
+            guard j.parent.map({ $0 >= 0 && $0 < i }) ?? true, [j.x,j.y,j.z].allSatisfy({ $0.isFinite && abs($0) <= 10 }), !j.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, j.name.count <= 80 else { throw GameProjectError.invalid("Invalid joint hierarchy or position.") }
         }
+        let animations = clips ?? []
+        guard animations.count <= 32, Set(animations.map(\.id)).count == animations.count,
+              activeClipID == nil || animations.contains(where: { $0.id == activeClipID }) else { throw GameProjectError.invalid("Use up to 32 unique animation clips and select an existing clip.") }
+        for clip in animations { try clip.validate(jointCount:joints.count) }
     }
     static func humanoid() -> Self {
         // Normalized front-facing T-pose. Fit these joints before binding.

@@ -90,6 +90,7 @@ final class StudioAccount {
     private var lastAttempt: Date?
     private var retryAt: Date?
     private var storageWarning = false
+    private var restoringSession = false
     private(set) var session: StudioAuthSession?
     private(set) var busy = false
     private(set) var lastVerified: Date?
@@ -134,15 +135,39 @@ final class StudioAccount {
         transport(request, completion)
     }
 
-    func start() {
+    func start(asynchronously: Bool = false, restoreTimeout: TimeInterval = 3) {
         guard timer == nil else { return }
-        do {
-            if let data = try store.load() { session = try JSONDecoder().decode(StudioAuthSession.self, from: data) }
-        } catch { status = "Saved sign-in could not be read. Please sign in again." }
         timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.checkIfDue() }
         RunLoop.main.add(timer!, forMode: .common)
-        onChange?()
-        check(force: true)
+        let ticket = generation
+        let finish: (Result<Data?, Error>) -> Void = { [weak self] result in
+            guard let self, self.generation == ticket else { return }
+            if asynchronously && !self.restoringSession { return }
+            self.restoringSession = false; self.busy = false
+            do {
+                if let data = try result.get() { self.session = try JSONDecoder().decode(StudioAuthSession.self, from:data) }
+            } catch { self.status = "Saved sign-in could not be read. Please sign in again." }
+            self.onChange?()
+            self.check(force:true)
+        }
+        if !asynchronously { finish(Result { try store.load() }); return }
+        // Legacy Keychain ACL checks can wait despite the non-interactive query.
+        // Never run that IPC on AppKit's main thread or let a late result replace
+        // a newer sign-in/sign-out. This does not relax any account verification.
+        restoringSession = true; busy = true
+        status = "Checking your saved sign-in…"; onChange?()
+        let sessionStore = store
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result { try sessionStore.load() }
+            DispatchQueue.main.async { finish(result) }
+        }
+        let timeout = restoreTimeout.isFinite ? min(10,max(0.01,restoreTimeout)) : 3
+        DispatchQueue.main.asyncAfter(deadline:.now()+timeout) { [weak self] in
+            guard let self, self.generation == ticket, self.restoringSession else { return }
+            self.restoringSession = false; self.busy = false
+            self.status = "Saved sign-in is unavailable. Please sign in again; your local projects are safe."
+            self.onChange?()
+        }
     }
 
     func checkIfDue() {
@@ -259,7 +284,7 @@ final class StudioAccount {
 
     func signOut() {
         let token = session?.access_token
-        generation += 1; session = nil; busy = false; lastVerified = nil; retryAt = nil; lastAttempt = nil
+        generation += 1; restoringSession = false; session = nil; busy = false; lastVerified = nil; retryAt = nil; lastAttempt = nil
         do { try store.clear(); status = "Signed out on this device. You can continue editing locally." }
         catch { status = "Signed out for now, but Keychain could not be cleared. Remove NetVista's saved session in Keychain Access before sharing this Mac." }
         onChange?()

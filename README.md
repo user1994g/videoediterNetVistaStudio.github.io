@@ -8,6 +8,8 @@ The combined website is maintained separately in [netvistastudio.io](https://git
 
 ## Public beta download
 
+**Mac release candidate: [1.4 Beta 8 — Game Runner](RELEASE_NOTES_BETA_8.md).** Apple Silicon only. Check [Releases](https://github.com/user1994g/videoediterNetVistaStudio.github.io/releases) for published builds. The other platforms remain on Beta 7.
+
 Download **NetVista Studio 1.4 Beta 7** from the [GitHub Releases page](https://github.com/user1994g/videoediterNetVistaStudio.github.io/releases/tag/v1.4.0-beta.7). Downloads include macOS, Windows and Linux packages, an iPad IPA for AltStore Classic, and an Android APK for Samsung and other compatible devices. This is early beta software: keep backups. The first mobile editions focus on importing, previewing, trimming/reordering, saving and exporting videos; they do not include the desktop photo, modelling, game or advanced grading tools. See [Beta 7 release notes](RELEASE_NOTES_BETA_7.md) and [mobile installation/build instructions](MOBILE_RELEASE.md).
 
 The current macOS beta is ad-hoc signed and therefore triggers a Gatekeeper warning. The repository includes a secure Developer ID signing and Apple notarization workflow; see [`MACOS_RELEASE.md`](MACOS_RELEASE.md). After the Apple credentials are configured and that workflow publishes a replacement ZIP, macOS users can open the download normally.
@@ -31,18 +33,134 @@ document the mockup-to-native implementation.
 The native scene-building workspace now includes 3D move handles, grid snapping,
 independent object dimensions and colours, floor/wall primitives, searchable
 objects/assets, six editable behaviour recipes, and Pause/Step/Restart with live
-game-state inspection. New version-four game saves preserve these settings;
+game-state inspection. Version-six game saves also preserve multiple levels,
+C++ source, character recipes and editable animation clips;
 older projects migrate when opened. This is still a small engine, not Unreal-level
 feature parity.
 
 Studio Home → **Game Maker** opens an empty 2D or 3D scene. Import PNG/JPG
 sprites or 3D models, place them from Assets, and connect draggable visual nodes
-with wires. Add humanoid rigs and walking cycles, sprite-sheet animation,
-conditions and variables. Each object has its own graph and scene-layer order. Preview with Play/Stop, save embedded assets and behaviours in
-`.netvistagame`, or export a playable **Three.js** or **Python/Panda3D** source
-project. This is a small beta game engine, not a complete Unity/Godot replacement.
-Character/sprite-sheet animations currently play in the native preview; their
-source export is not yet supported. See [Game Maker guide and limits](GAME_MAKER.md). These additions are included in the macOS beta and are not part of the Windows/Linux editor.
+with wires. **Scenes…** manages levels; **Sprite library…** supplies local starter
+artwork and a pixel sprite drawing tool. Objects can also use explicitly enabled
+**C++17** behavior scripts with real compiler output and a separate worker player.
+**Make person** opens Character Studio for customisable low-poly people,
+fitted humanoid rigs, Idle/Walk/Run/Wave presets and per-joint animation keyframes.
+Add sprite-sheet animation,
+conditions and variables. Select a sprite or model and press **Make WASD player**
+for editable keyboard movement with speed and follow-camera controls. **Nodes…**
+and **C++ Code…** open that object's behavior; a C++ movement template uses the
+one-line `out.move_with_keys(in, 4.0)` helper.
+**＋ Game tools…** adds native drag-and-drop screen text/popup layouts, dialogue
+triggered by time, area entry or game progress, placed WAV/MP3 speakers and quick
+leaves/tree/grass scenery. Screens and audio are saved in the project; no HTML
+execution is needed. These presentation features also export with the game.
+**Popup controls…** adds editable open/close-key rules with a startup visibility
+setting, without hand-wiring or duplicating controllers when the setup is reused.
+Each object has its own graph and scene-layer order. Preview with Play/Stop,
+save embedded assets and behaviours in `.netvistagame`, or export a playable
+**Native C++ / raylib**, **Three.js** or **Python/Panda3D** source project.
+This is a small beta game engine, not a complete Unity/Godot replacement.
+Character rigs, saved animation clips and sprite sheets export with scene
+transitions. The native C++ target also includes attached C++ behaviors; Web and
+Python exports reject those attachments instead of silently dropping them.
+The native exporter uses credited, pinned raylib 5.5 for its window, input and
+rendering backend, while NetVista retains its own editor, project and gameplay
+systems. Exporting does not automatically compile or run source. See
+[Game Maker guide and limits](GAME_MAKER.md). These new interfaces are in the
+macOS beta; they have not been ported to Windows,
+Linux or the mobile interfaces in this change.
+
+## Game Runner (macOS beta)
+
+Open **Studio Home → Game Runner → Steam games**. No manual Wine setup is
+needed to start with Steam.
+
+1. On a new Mac, select **Windows games** or **Mac games**, then **Download &
+   open Steam**. NetVista downloads the selected components and prepares Steam.
+   Already have Steam? Use **Sign in with Steam** or **Locate Steam…**. Verify
+   any third-party [Sikarugir](https://github.com/Sikarugir-App/Sikarugir)
+   wrapper before approving it. Use **Add Windows games…** to add Windows
+   support alongside native Steam.
+2. Sign in and complete Steam Guard in the Steam
+   client itself. If already signed in, Steam uses the active session. Switch
+   accounts or sign out in Steam. NetVista does not ask for passwords, read
+   Steam login files, or link the Steam account to a NetVista account.
+3. **Open Steam Library** opens your complete library in that client. The
+   NetVista list is local to the installation, not an account ownership list.
+   **All** includes cached game suggestions (even from other users of the same
+   installation); **Installed** shows games with completed install manifests.
+   Search by title, numeric App ID or official Steam store link.
+4. Click **Install…** and confirm in Steam. Return to Game Runner after
+   installation or press **Refresh** (⌘R), then click **Play**. The same Steam
+   client handles game access, downloads, updates and launch requests.
+
+Game Runner does not convert a game into a native Mac port; its compatibility
+depends on the game, graphics APIs, DRM, and anti-cheat. Use **Game Maker** to
+open and edit `.netvistagame` projects.
+
+### What gets installed
+
+The Windows option fetches [Wine Staging 11.23](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23)
+and Valve’s installer (about 231 MB before Steam updates). Set aside 4 GB
+plus game storage. [Rosetta](https://support.apple.com/en-gb/102527) may be
+required on Apple silicon. NetVista keeps this installation and its games in
+`~/Library/Application Support/NetVista Studio/Game Runner/Managed`, separate
+from the app and any manual profiles. The Mac option downloads Valve’s native
+bootstrapper (4.8 MB) to install `~/Applications/NetVista Studio/Steam.app`.
+Clients download their own updates. Downloads are size- and SHA-256-checked
+before use; the native app must also pass Valve signature verification. If
+a published package changes, NetVista must update its verified package details.
+
+### Advanced: manual Wine profiles and standalone games
+
+1. From the [WineHQ macOS packages](https://github.com/Gcenx/macOS_Wine_builds/releases),
+   choose a build such as [Wine Stable 11.0_1](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.0_1).
+   Unpack `Wine Stable.app` into `/Applications`. That stable release also lists
+   a separate GStreamer runtime requirement. The Intel build needs
+   [Rosetta on Apple silicon](https://support.apple.com/en-us/102527).
+   Return to **Advanced** and refresh, or locate an existing Wine installation.
+2. Create or select a named Windows profile. Profiles hold separate Windows
+   drives and settings under `~/Library/Application Support/NetVista Studio/Game Runner/Profiles`.
+   A profile is not a security sandbox. Only run executables you trust.
+3. To use Steam, get the **Windows** `SteamSetup.exe` from [Valve](https://store.steampowered.com/about/).
+   Run the installer in your chosen profile, then sign in and install a game
+   in Windows Steam. NetVista does not handle your Steam credentials or purchases.
+4. Back in Game Runner, refresh, then click **Use this profile**. For a
+   standalone title, choose its `.exe` and run it in the selected profile.
+
+To run the macOS launcher checks without Wine or a Steam account:
+
+```sh
+runner_check_dir=$(mktemp -d)
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerRuntime.swift Tests/GameRunnerChecks.swift -o "$runner_check_dir/GameRunnerChecks"
+"$runner_check_dir/GameRunnerChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerRuntime.swift GameRunnerSteam.swift Tests/GameRunnerSteamChecks.swift -o "$runner_check_dir/SteamChecks"
+"$runner_check_dir/SteamChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerRuntime.swift GameRunnerCatalog.swift Tests/GameRunnerCatalogChecks.swift -o "$runner_check_dir/CatalogChecks"
+"$runner_check_dir/CatalogChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerRuntime.swift GameRunnerSteam.swift GameRunnerCatalog.swift GameRunnerLibraryView.swift \
+    Tests/GameRunnerLibraryChecks.swift -o "$runner_check_dir/LibraryChecks"
+"$runner_check_dir/LibraryChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    GameRunnerNativeSteam.swift Tests/GameRunnerNativeSteamChecks.swift -o "$runner_check_dir/NativeSteamChecks"
+"$runner_check_dir/NativeSteamChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    AppUpdateService.swift GameRunnerRuntime.swift GameRunnerSteam.swift GameRunnerNativeSteam.swift \
+    GameRunnerSetup.swift Tests/GameRunnerSetupChecks.swift -o "$runner_check_dir/SetupChecks"
+"$runner_check_dir/SetupChecks"
+xcrun swiftc -module-cache-path "$runner_check_dir" -target arm64-apple-macos11.0 \
+    AppUpdateService.swift GameRunnerRuntime.swift GameRunnerSteam.swift GameRunnerNativeSteam.swift \
+    GameRunnerSetup.swift GameRunnerStartView.swift GameRunnerCatalog.swift GameRunnerLibraryView.swift \
+    GameRunnerWindow.swift Tests/GameRunnerStartChecks.swift -o "$runner_check_dir/StartChecks"
+"$runner_check_dir/StartChecks"
+```
+
+These checks cover launch arguments and local fixtures, not whether a specific
+Steam game plays on a particular Mac.
 
 ## App updates
 

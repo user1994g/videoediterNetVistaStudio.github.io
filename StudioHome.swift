@@ -83,6 +83,40 @@ private final class StudioHomeArtwork: StudioHomeSurface {
     }
 }
 
+// Vector artwork for a compatibility launcher, kept distinct from Game Maker.
+private func gameRunnerArtwork() -> NSImage {
+    NSImage(size:NSSize(width:900,height:520),flipped:false) { rect in
+        NSGradient(starting:NSColor(hex:"14262C"),ending:NSColor(hex:"10191F"))?.draw(in:rect,angle:20)
+        NSColor(hex:"35535D").withAlphaComponent(0.5).setFill()
+        for x in stride(from:20,to:900,by:20) {
+            for y in stride(from:20,to:520,by:20) {
+                NSRect(x:x,y:y,width:2,height:2).fill()
+            }
+        }
+        let route = NSBezierPath(); route.move(to:NSPoint(x:0,y:254)); route.line(to:NSPoint(x:900,y:254))
+        route.lineWidth = 2; route.setLineDash([5,7],count:2,phase:0)
+        NSColor(hex:"4A7378").setStroke(); route.stroke()
+        func badge(_ x: CGFloat, border: String) {
+            let shape = NSBezierPath(roundedRect:NSRect(x:x,y:161,width:210,height:186),xRadius:26,yRadius:26)
+            NSColor(hex:"182730").setFill(); shape.fill()
+            shape.lineWidth = 2; NSColor(hex:border).setStroke(); shape.stroke()
+        }
+        badge(186,border:"527379"); badge(504,border:"8ADBCD")
+        NSColor(hex:"D4E5EA").setFill()
+        for offset in [NSPoint(x:0,y:0),NSPoint(x:42,y:0),NSPoint(x:0,y:42),NSPoint(x:42,y:42)] {
+            NSRect(x:251+offset.x,y:214+offset.y,width:38,height:38).fill()
+        }
+        let arrow = NSBezierPath(); arrow.move(to:NSPoint(x:423,y:254)); arrow.line(to:NSPoint(x:475,y:254))
+        arrow.move(to:NSPoint(x:463,y:266)); arrow.line(to:NSPoint(x:475,y:254)); arrow.line(to:NSPoint(x:463,y:242))
+        arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.lineWidth = 4
+        NSColor(hex:"8ADBCD").setStroke(); arrow.stroke()
+        let play = NSBezierPath(); play.move(to:NSPoint(x:585,y:209)); play.line(to:NSPoint(x:585,y:299))
+        play.line(to:NSPoint(x:656,y:254)); play.close()
+        NSColor(hex:"8ADBCD").setFill(); play.fill()
+        return true
+    }
+}
+
 private final class StudioHomeCard: StudioHomeSurface {
     let artwork = StudioHomeArtwork()
     let category = homeLabel("",size:9,weight:.semibold)
@@ -129,7 +163,9 @@ final class WelcomeViewController: NSViewController {
     var onOpenVideoEditor: (() -> Void)?
     var onOpenPhotoEditor: (() -> Void)?
     var onOpenGameMaker: (() -> Void)?
+    var onOpenGameRunner: (() -> Void)?
     var onOpen3DEditor: (() -> Void)?
+    var onOpenAutoClicker: (() -> Void)?
     var onOpenProject: ((URL) -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onOpenAccount: (() -> Void)?
@@ -144,12 +180,15 @@ final class WelcomeViewController: NSViewController {
     private let homeButton = StudioHomeButton()
     private let recentButton = StudioHomeButton()
     private let titleLabel = homeLabel("Welcome to your studio.",size:28,weight:.semibold)
-    private let subtitle = homeLabel("Open an editor or pick up where you left off.",size:13,colour:"A5A8AE")
+    private let subtitle = homeLabel("Open a workspace or pick up where you left off.",size:13,colour:"A5A8AE")
     private let openButton = StudioHomeButton()
     private let videoCard = StudioHomeCard()
     private let photoCard = StudioHomeCard()
     private let gameCard = StudioHomeCard()
+    private let runnerCard = StudioHomeCard()
+    private let runnerButton = StudioHomeButton()
     private let modelCard = StudioHomeCard()
+    private let clickerCard = StudioHomeCard()
     private let recentHeader = StudioHomeSurface()
     private let recentRows = StudioHomeSurface()
     private let recentTitle = homeLabel("Recent projects",size:20,weight:.semibold)
@@ -161,6 +200,7 @@ final class WelcomeViewController: NSViewController {
     private var recentOrigin: CGFloat = 0
     private var windowObserver: NSObjectProtocol?
     deinit { if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) } }
+    private var workspaceCards: [StudioHomeCard] { [videoCard,photoCard,gameCard,runnerCard,modelCard,clickerCard] }
 
     override func loadView() {
         let root = StudioHomeSurface()
@@ -228,12 +268,18 @@ final class WelcomeViewController: NSViewController {
         let video = button("Video Editor",symbol:"film",action:#selector(openVideoEditor))
         let photo = button("Photo Editor",symbol:"photo",action:#selector(openPhotoEditor))
         video.alignment = .left; photo.alignment = .left
-        add(video,to:sidebar,x:12,y:196,w:168,h:38); add(photo,to:sidebar,x:12,y:244,w:168,h:38)
+        add(video,to:sidebar,x:12,y:193,w:168,h:36); add(photo,to:sidebar,x:12,y:233,w:168,h:36)
         let game = button("Game Maker",symbol:"gamecontroller",action:#selector(showGameMaker))
         game.alignment = .left
-        add(game,to:sidebar,x:12,y:292,w:168,h:38)
+        add(game,to:sidebar,x:12,y:273,w:168,h:36)
+        configure(runnerButton,title:"Game Runner",symbol:"play.rectangle",action:#selector(openGameRunner))
+        runnerButton.alignment = .left
+        runnerButton.toolTip = "Sign in through Steam, play games on Mac or run compatible Windows games"
+        add(runnerButton,to:sidebar,x:12,y:313,w:168,h:36)
         let model = button("3D Editor",symbol:"cube",action:#selector(open3DEditor)); model.alignment = .left
-        add(model,to:sidebar,x:12,y:340,w:168,h:38)
+        add(model,to:sidebar,x:12,y:353,w:168,h:36)
+        let clicker = button("Auto Clicker",symbol:"cursorarrow.click",action:#selector(openAutoClicker)); clicker.alignment = .left
+        add(clicker,to:sidebar,x:12,y:393,w:168,h:36)
         let guide = button("Quick guide",symbol:"book",action:#selector(showGuide)); guide.alignment = .left
         add(guide,to:footer,x:0,y:0,w:168,h:34)
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.4.0"
@@ -243,11 +289,14 @@ final class WelcomeViewController: NSViewController {
     private func buildContent() {
         configure(openButton,title:"Open project…",action:#selector(openProjectPicker),style:.outlined)
         openButton.toolTip = "Open a video, layered photo, game or modelling project"
-        [titleLabel,subtitle,openButton,videoCard,photoCard,gameCard,modelCard,recentHeader,recentRows].forEach { content.addSubview($0) }
+        ([titleLabel,subtitle,openButton,recentHeader,recentRows] as [NSView] + workspaceCards).forEach { content.addSubview($0) }
         makeCard(videoCard,title:"Video Editor",category:"C I N E M A",symbol:"film",asset:"home-video-coast",detail:"Timeline, colour, sound & 3D.",action:#selector(openVideoEditor))
         makeCard(photoCard,title:"Photo Editor",category:"I M A G E S",symbol:"photo",asset:"home-photo-petals",detail:"Layers, brushes & retouching.",action:#selector(openPhotoEditor))
-        makeCard(gameCard,title:"Game Maker",category:"W O R L D S",symbol:"gamecontroller",asset:"home-game-world",detail:"2D, 3D & visual scripting.",action:#selector(showGameMaker))
+        makeCard(gameCard,title:"Game Maker",category:"W O R L D S",symbol:"gamecontroller",asset:"home-game-world",detail:"2D, 3D, nodes & C++ scripting.",action:#selector(showGameMaker))
+        makeCard(runnerCard,title:"Game Runner",category:"M A C  B E T A",symbol:"play.rectangle",detail:"Steam on Mac & Windows games.",action:#selector(openGameRunner),launchTitle:"Open runner")
+        runnerCard.artwork.artwork = gameRunnerArtwork()
         makeCard(modelCard,title:"3D Editor",category:"F O R M & M E S H",symbol:"cube",asset:"home-modeling",detail:"Model, reshape & export.",action:#selector(open3DEditor))
+        makeCard(clickerCard,title:"Auto Clicker",category:"D E S K T O P  T O O L",symbol:"cursorarrow.click",asset:"home-game-world",detail:"Timed clicks & editable macros.",action:#selector(openAutoClicker))
         recentHeader.addSubview(recentTitle)
         for (index,title) in ["All","Video","Photos","Games","Models"].enumerated() {
             let filter = button(title,action:#selector(selectKind(_:)),style:.pill)
@@ -258,11 +307,12 @@ final class WelcomeViewController: NSViewController {
         search.sendsSearchStringImmediately = true; search.setAccessibilityLabel("Search recent projects")
         recentHeader.addSubview(search)
     }
-    private func makeCard(_ card: StudioHomeCard, title: String, category: String, symbol: String, asset: String, detail: String, action: Selector) {
-        card.artwork.artwork = resource(asset,"png"); card.category.stringValue = category
+    private func makeCard(_ card: StudioHomeCard, title: String, category: String, symbol: String, asset: String? = nil, detail: String, action: Selector, launchTitle: String = "Open editor") {
+        if let asset { card.artwork.artwork = resource(asset,"png") }
+        card.category.stringValue = category
         card.heading.stringValue = title; card.detail.stringValue = detail
         card.icon.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
-        configure(card.launch,title:"Open editor",action:action,style:.primary)
+        configure(card.launch,title:launchTitle,action:action,style:.primary)
         card.launch.setAccessibilityLabel("Open \(title)")
         card.launch.toolTip = "Open \(title) in its own window; Studio Home stays available"
     }
@@ -274,7 +324,7 @@ final class WelcomeViewController: NSViewController {
         accountButton.frame = NSRect(x:width-288,y:10,width:108,height:32)
         updateButton.frame = NSRect(x:width-170,y:10,width:148,height:32)
         sidebar.frame = NSRect(x:0,y:53,width:192,height:max(1,height-53))
-        footer.frame = NSRect(x:12,y:max(390,sidebar.bounds.height-100),width:168,height:76)
+        footer.frame = NSRect(x:12,y:max(438,sidebar.bounds.height-100),width:168,height:76)
         scroll.frame = NSRect(x:193,y:53,width:max(1,width-193),height:max(1,height-53))
         let available = max(1,scroll.contentSize.width), margin: CGFloat = available < 800 ? 28 : 36
         let bodyWidth = max(1,min(1240,available-margin*2)), x = max(margin,(available-bodyWidth)/2)
@@ -282,16 +332,16 @@ final class WelcomeViewController: NSViewController {
         titleLabel.frame = NSRect(x:x,y:31,width:bodyWidth-156,height:37)
         subtitle.frame = NSRect(x:x,y:76,width:bodyWidth,height:22)
         openButton.frame = NSRect(x:x+bodyWidth-137,y:34,width:137,height:34)
-        let columns = bodyWidth >= 1200 ? 4 : 2
+        let columns = bodyWidth >= 880 ? 3 : 2
         let cardWidth = (bodyWidth-CGFloat(columns-1)*20)/CGFloat(columns)
         let imageHeight = min(320,max(168,cardWidth/1.73))
         let cardHeight = imageHeight+(cardWidth < 410 ? 126 : 94)
-        for (index,card) in [videoCard,photoCard,gameCard,modelCard].enumerated() {
+        for (index,card) in workspaceCards.enumerated() {
             card.artworkHeight = imageHeight
             card.frame = NSRect(x:x+CGFloat(index % columns)*(cardWidth+20),y:124+CGFloat(index / columns)*(cardHeight+20),width:cardWidth,height:cardHeight)
             card.needsLayout = true
         }
-        let rows = (4+columns-1)/columns
+        let rows = (workspaceCards.count+columns-1)/columns
         recentOrigin = 124+CGFloat(rows)*cardHeight+CGFloat(rows-1)*20+36
         recentHeader.frame = NSRect(x:x,y:recentOrigin,width:bodyWidth,height:75)
         recentTitle.frame = NSRect(x:0,y:0,width:240,height:29)
@@ -370,7 +420,9 @@ final class WelcomeViewController: NSViewController {
     @objc private func openVideoEditor() { onOpenVideoEditor?() }
     @objc private func openPhotoEditor() { onOpenPhotoEditor?() }
     @objc private func showGameMaker() { onOpenGameMaker?() }
+    @objc private func openGameRunner() { onOpenGameRunner?() }
     @objc private func open3DEditor() { onOpen3DEditor?() }
+    @objc private func openAutoClicker() { onOpenAutoClicker?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func openAccount() { onOpenAccount?() }
     func setAccountState(_ title: String, detail: String) {
@@ -381,10 +433,12 @@ final class WelcomeViewController: NSViewController {
     }
     @objc private func showGuide() {
         let alert = NSAlert()
-        alert.messageText = "Your studio, four workspaces."
+        alert.messageText = "Your studio, creative workspaces and desktop tools."
         alert.informativeText = "VIDEO EDITOR\nBuild your timeline, then use Effects, Colour, Audio or 3D Scene. Save your work as a .netvistastudio project.\n\nPHOTO EDITOR\nCreate a blank document or import an image. Keep layers and masks by saving a .netvistaphoto project; export a PNG or JPEG for sharing.\n\nGAME MAKER\nChoose an empty 2D or 3D scene. Import PNG/JPG sprites or OBJ models, then use Add asset to scene. Select an object, add an Event and Action blocks, and press Play. Save as .netvistagame; Export game creates Three.js or Python source with your assets and blocks.\n\nRETURN TO YOUR WORK\nEach editor has its own window. Use Studio Home to switch editors without closing a project. Saved and opened projects appear under Recent projects."
         alert.addButton(withTitle:"Got it")
+        alert.informativeText += "\n\nGAME RUNNER (BETA)\nCreate a Windows profile, then open Windows Steam or a compatible .exe through the open-source Wine runtime. Wine is installed separately; not all games work. Use Game Maker to open or edit .netvistagame projects."
         alert.informativeText += "\n\n3D EDITOR\nCreate primitives and edit faces or vertices in a separate modelling window. Extrude, inset and subdivide meshes. Save as .netvistamodel, or export geometry as OBJ for Game Maker and other 3D apps."
+        alert.informativeText += "\n\nAUTO CLICKER\nCreate timed clicks or an explicit sequence of click, key and wait steps. Save macros as portable JSON. Enable Accessibility only if you want to run automation. Esc, F8, the top-left screen corner and closing the window stop the run. Use it only where automation is allowed."
         if let window = view.window { alert.beginSheetModal(for:window) }
     }
     @objc private func openRecent(_ sender: NSButton) {
@@ -408,21 +462,27 @@ final class WelcomeViewController: NSViewController {
 
     #if STUDIO_HOME_CHECKS
     func checkHomeActions() {
-        var video = 0, photo = 0, game = 0, model = 0, updates = 0
+        var video = 0, photo = 0, game = 0, runner = 0, model = 0, clicker = 0, updates = 0
         onOpen3DEditor = { model += 1 }
+        onOpenAutoClicker = { clicker += 1 }
         onOpenGameMaker = { game += 1 }
+        onOpenGameRunner = { runner += 1 }
         onOpenVideoEditor = { video += 1 }; onOpenPhotoEditor = { photo += 1 }
         onCheckForUpdates = { updates += 1 }
         updateButton.performClick(nil); precondition(updates == 1,"Home Update must route to the shared updater")
         precondition(updateButton.frame.maxX <= header.bounds.width && beta.frame.maxX < updateButton.frame.minX)
-        videoCard.launch.performClick(nil); photoCard.launch.performClick(nil); gameCard.launch.performClick(nil); modelCard.launch.performClick(nil)
-        precondition(video == 1 && photo == 1 && game == 1 && model == 1,"Editor launches must route independently")
-        for node in [sidebar,scroll,header,videoCard,photoCard,gameCard,modelCard,recentHeader,recentRows] {
+        videoCard.launch.performClick(nil); photoCard.launch.performClick(nil); gameCard.launch.performClick(nil); modelCard.launch.performClick(nil); clickerCard.launch.performClick(nil)
+        precondition(video == 1 && photo == 1 && game == 1 && model == 1 && clicker == 1,"Editor launches must route independently")
+        runnerCard.launch.performClick(nil); runnerButton.performClick(nil)
+        precondition(runner == 2 && game == 1,"Game Runner tile and sidebar must launch independently from Game Maker")
+        precondition(runnerButton.frame.maxY < footer.frame.minY && footer.frame.maxY <= sidebar.bounds.height)
+        for node in ([sidebar,scroll,header,recentHeader,recentRows] as [NSView] + workspaceCards) {
             precondition(node.frame.width > 0 && node.frame.height > 0)
         }
         precondition(photoCard.frame.maxX <= content.bounds.width,"Content must not overflow")
-        for parent in [videoCard,photoCard,gameCard,modelCard] {
-            precondition(parent.artwork.artwork != nil,"Production artwork must be bundled")
+        for parent in workspaceCards {
+            precondition(parent.artwork.artwork != nil,"Each workspace must have artwork")
+            precondition(parent.frame.maxX <= content.bounds.width && parent.frame.maxY < recentHeader.frame.minY,"Workspace cards must fit before Recent projects")
             for child in parent.subviews {
                 precondition(child.frame.minX >= 0 && child.frame.maxX <= parent.bounds.width && child.frame.minY >= 0 && child.frame.maxY <= parent.bounds.height,"Tile content must stay in bounds: \(child.frame)")
             }

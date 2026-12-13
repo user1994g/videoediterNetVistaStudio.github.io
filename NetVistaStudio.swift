@@ -149,21 +149,6 @@ struct ClipTransform: Codable, Equatable {
     var opacity: Double = 1
 }
 
-/// A single three-way color-wheel correction. Channel values are signed color
-/// offsets while `master` is the matching tonal (luma) adjustment. Keeping the
-/// RGB channels explicit makes saved grades deterministic and lets the native
-/// preview/export paths use the exact same values.
-struct ColorWheelAdjustment: Codable, Equatable {
-    var red: Double = 0
-    var green: Double = 0
-    var blue: Double = 0
-    var master: Double = 0
-
-    init(red: Double = 0, green: Double = 0, blue: Double = 0, master: Double = 0) {
-        self.red = red; self.green = green; self.blue = blue; self.master = master
-    }
-}
-
 struct ColorExtras: Codable, Equatable {
     var exposure: Double = 0
     var tint: Double = 0
@@ -4629,8 +4614,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var photoWindow: NSWindow?
     private var gameEditors: [GameEditorViewController] = []
     private var gameWindows: [NSWindow] = []
+    private var gameRunner: GameRunnerWindowController?
     private var modelEditors: [ModelingEditorController] = []
     private var modelWindows: [NSWindow] = []
+    private var autoClicker: AutoClickerViewController?
+    private var autoClickerWindow: NSWindow?
     private var welcome: WelcomeViewController?
     private var pendingOpenURLs: [URL] = []
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -4658,7 +4646,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         welcome.onOpenVideoEditor = { [weak self] in self?.showVideoEditor() }
         welcome.onOpenPhotoEditor = { [weak self] in self?.showPhotoEditor() }
         welcome.onOpenGameMaker = { [weak self] in self?.chooseGameType() }
+        welcome.onOpenGameRunner = { [weak self] in self?.showGameRunner() }
         welcome.onOpen3DEditor = { [weak self] in self?.showModelEditor() }
+        welcome.onOpenAutoClicker = { [weak self] in self?.showAutoClicker() }
         welcome.onOpenProject = { [weak self] url in
             guard let self else { return }
             self.handleOpenURLs([url])
@@ -4679,7 +4669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.accountWindow?.refresh()
         }
         account.onInvalidated = { [weak self] in self?.showAccount() }
-        account.start()
+        account.start(asynchronously:true)
         if account.session == nil { showAccount() }
     }
 
@@ -4715,8 +4705,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         photoItem.target = self
         let gameItem = studioMenu.addItem(withTitle: "Game Maker…", action: #selector(chooseGameType), keyEquivalent: "3")
         gameItem.target = self
+        let runnerItem = studioMenu.addItem(withTitle: "Game Runner", action: #selector(showGameRunner), keyEquivalent: "6")
+        runnerItem.target = self
         let modelItem = studioMenu.addItem(withTitle:"3D Editor",action:#selector(showModelEditorFromMenu),keyEquivalent:"4")
         modelItem.target = self
+        let clickerItem = studioMenu.addItem(withTitle:"Auto Clicker",action:#selector(showAutoClicker),keyEquivalent:"5")
+        clickerItem.target = self
         main.addItem(studioItem)
 
         let windowItem = NSMenuItem()
@@ -4751,6 +4745,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func arrangeVideoToolsFromMenu() { showVideoEditor().arrangeVideoToolWindows() }
     @objc private func showPhotoEditorFromMenu() { _ = showPhotoEditor() }
     @objc private func showModelEditorFromMenu() { showModelEditor() }
+    @objc private func showGameRunner() {
+        if gameRunner == nil { gameRunner = GameRunnerWindowController() }
+        gameRunner?.present()
+    }
     @objc private func checkForUpdatesFromMenu() { updater.check() }
     @objc private func showAccount() {
         if accountWindow == nil { accountWindow = StudioAccountWindow(account: account) }
@@ -4796,18 +4794,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onClose = { [weak self, weak controller, weak modelWindow] in self?.modelEditors.removeAll { $0 === controller }; self?.modelWindows.removeAll { $0 === modelWindow } }
         modelEditors.append(controller); modelWindows.append(modelWindow); modelWindow.center(); modelWindow.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
     }
+    @objc private func showAutoClicker() {
+        if let window = autoClickerWindow { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true); return }
+        let controller = AutoClickerViewController()
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:920,height:830),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        window.contentMinSize = NSSize(width:820,height:620); window.isReleasedWhenClosed = false; window.contentViewController = controller
+        controller.onShowStudioHome = { [weak self] in self?.showStudioHome() }
+        autoClicker = controller; autoClickerWindow = window
+        window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
+    }
     @objc private func chooseGameType() {
         let alert = NSAlert()
         alert.messageText = "What kind of game do you want to make?"
-        alert.informativeText = "Start with an empty scene. Add your own sprites or 3D OBJ models, connect behaviour blocks, and press Play. Save your project or export it as a Three.js or Python game."
+        alert.informativeText = "Start from scratch, or open a playable two-level adventure with editable movement, pickups, dialogue and exits. Either choice opens a new game in its own window."
+        let template = NSPopUpButton(frame:NSRect(x:0,y:0,width:340,height:30),pullsDown:false)
+        template.addItems(withTitles:["Empty game","Starter Adventure · Mosswood Signal"])
+        template.setAccessibilityLabel("Game template")
+        alert.accessoryView = template
         alert.addButton(withTitle: "2D Game"); alert.addButton(withTitle: "3D Game"); alert.addButton(withTitle: "Cancel")
         alert.buttons[2].keyEquivalent = "\u{1b}"
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.showGameEditor(.starter(.twoD)) }
-            else if response == .alertSecondButtonReturn { self?.showGameEditor(.starter(.threeD)) }
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+            let dimension: GameDimension = response == .alertFirstButtonReturn ? .twoD : .threeD
+            if template.indexOfSelectedItem == 1 { self?.showStarterAdventure(dimension) }
+            else { self?.showGameEditor(.starter(dimension)) }
         }
         if let host = NSApp.keyWindow ?? window { alert.beginSheetModal(for: host, completionHandler: completion) }
         else { completion(alert.runModal()) }
+    }
+    private func showStarterAdventure(_ dimension: GameDimension) {
+        do { showGameEditor(try GameStarterAdventure.make(dimension)) }
+        catch {
+            let alert = NSAlert(error:error)
+            if let host = NSApp.keyWindow ?? window { alert.beginSheetModal(for:host) }
+            else { alert.runModal() }
+        }
     }
     private func showGameEditor(_ project: GameProject, url: URL? = nil) {
         let controller = GameEditorViewController(project: project, url: url)
@@ -4815,6 +4836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gameWindow.contentMinSize = NSSize(width: 1100, height: 680)
         gameWindow.isReleasedWhenClosed = false; gameWindow.contentViewController = controller
         controller.onShowStudioHome = { [weak self] in self?.showStudioHome() }
+        controller.onOpenStarterAdventure = { [weak self, dimension = project.dimension] in self?.showStarterAdventure(dimension) }
         controller.onClose = { [weak self, weak controller, weak gameWindow] in
             self?.gameEditors.removeAll { $0 === controller }; self?.gameWindows.removeAll { $0 === gameWindow }
         }
@@ -4879,6 +4901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showStudioHome() {
+        autoClicker?.cancelRun()
         welcome?.refreshRecentProjects()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -4960,6 +4983,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Stop synthetic input before any updater/save confirmation is shown.
+        autoClicker?.cancelRun()
         guard updater.mayQuit() else { return .terminateCancel }
         for game in gameEditors where !game.confirmClose() { return .terminateCancel }
         for model in modelEditors where !model.confirmClose() { return .terminateCancel }

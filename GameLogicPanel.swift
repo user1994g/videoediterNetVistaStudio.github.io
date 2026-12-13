@@ -74,6 +74,7 @@ final class GameLogicPanel: NSView {
     private var rules: [GameRule] = [], objects: [GameObject] = []
     private var owner: UUID?, active = 0
     private var dimension = GameDimension.twoD
+    private var scenes: [GameLevel] = []
     private let header = NSStackView(), canvas = GameGraphCanvas(), scroll = NSScrollView()
     private let hint = gameLabel("Drag an output dot to an input dot. Double-click a node to edit. Option-click an input to disconnect.")
     private var popover: NSPopover?
@@ -94,10 +95,10 @@ final class GameLogicPanel: NSView {
         canvas.deleteSelection = { [weak self] in self?.removeSelected() }
     }
     required init?(coder: NSCoder) { fatalError() }
-    func show(object: GameObject?, objects: [GameObject], dimension: GameDimension) {
+    func show(object: GameObject?, objects: [GameObject], dimension: GameDimension, scenes: [GameLevel] = []) {
         let changedOwner = owner != object?.id
         if changedOwner { viewCommitAndClose(); active = 0; canvas.selection = nil; scroll.contentView.scroll(to:.zero) }
-        owner = object?.id; rules = object?.rules ?? []; self.objects = objects; self.dimension = dimension; render()
+        owner = object?.id; rules = object?.rules ?? []; self.objects = objects; self.dimension = dimension; self.scenes = scenes; render()
         if changedOwner { DispatchQueue.main.async { [weak self] in self?.frameGraph() } }
     }
     func setEditing(_ enabled: Bool) { isHidden = !enabled; if !enabled { popover?.close() } }
@@ -144,7 +145,12 @@ final class GameLogicPanel: NSView {
     @objc private func addNode(_ item: NSMenuItem) {
         guard rules.indices.contains(active), rules[active].actions.count < 64 else { return }
         let kind = GameActionKind.allCases[item.tag]
-        let action = GameAction(kind:kind,value:kind == .keyboard ? 4 : 1,text:kind == .ifKey ? "space" : "health")
+        var action = GameAction(kind:kind,value:kind == .keyboard ? 4 : kind == .dialogue ? 4 : 1,text:kind == .loadScene ? scenes.first?.id.uuidString : kind == .ifKey ? "space" : kind == .dialogue ? "Hello, traveller!" : "health")
+        if [.playSound,.stopSound].contains(kind) {
+            let candidates = objects.filter { $0.speaker != nil && (kind == .stopSound || $0.speaker?.assetID != nil) }
+            guard let target = candidates.first(where:{ $0.id == owner }) ?? candidates.first else { hint.stringValue = "Add a speaker and choose its sound in Properties before adding a speaker node."; return }
+            action.targetID = target.id == owner ? nil : target.id
+        }
         var graph = rules[active].graph ?? .chain(rules[active])
         let origin = scroll.contentView.bounds.origin
         graph.positions.append(GameNodePosition(id:action.id,x:max(280,Double(origin.x)+300),y:max(40,Double(origin.y)+60+Double(rules[active].actions.count % 4)*130)))
@@ -181,19 +187,40 @@ final class GameLogicPanel: NSView {
                 let keys = ["space","w","a","s","d","up","down","left","right","e"]
                 stack.addArrangedSubview(GamePopup(keys,selected:keys.firstIndex(of:rules[active].key) ?? 0) { [weak self] i in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID else { return }; self.rules[self.active].key = keys[i]; self.commit() })
             }
-            if rules[active].event == .timer { stack.addArrangedSubview(gameRow([gameLabel("Seconds"),GameNumber(rules[active].interval,range:0.02...3600) { [weak self] value in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID else { return }; self.rules[self.active].interval = value; self.commit() }])) }
+            if [.timer,.once].contains(rules[active].event) { stack.addArrangedSubview(gameRow([gameLabel(rules[active].event == .once ? "After seconds" : "Every seconds"),GameNumber(rules[active].interval,range:0.02...3600) { [weak self] value in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID else { return }; self.rules[self.active].interval = value; self.commit() }])) }
+            if rules[active].event == .once { stack.addArrangedSubview(gameLabel("Fires once per level, not repeatedly.")) }
             if rules[active].event == .touch { stack.addArrangedSubview(target(rules[active].otherID,caption:"Choose contact…") { [weak self] target in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID else { return }; self.rules[self.active].otherID = target; self.commit() }) }
+            if rules[active].event == .touch { stack.addArrangedSubview(NSTextField(wrappingLabelWithString:"Fires on entry. Leave the area and enter again to repeat dialogue or other actions.")) }
         } else if let index = rules[active].actions.firstIndex(where: { $0.id == id }) {
             let action = rules[active].actions[index]
             stack.addArrangedSubview(gameLabel(action.kind.title,strong:true))
-            stack.addArrangedSubview(target(action.targetID,caption:action.kind == .ifTouch ? "Choose contact…" : "This object") { [weak self] target in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index].targetID = target; self.commit() })
+            if [.playSound,.stopSound].contains(action.kind) {
+                let speakers = objects.filter { $0.speaker != nil && (action.kind == .stopSound || $0.speaker?.assetID != nil) },ids:[UUID?] = speakers.map { $0.id == owner ? nil : Optional($0.id) }
+                stack.addArrangedSubview(GamePopup(speakers.map { $0.id == owner ? "This speaker · "+$0.name : $0.name },selected:ids.firstIndex(of:action.targetID) ?? 0) { [weak self] value in
+                    guard ids.indices.contains(value) else { return }
+                    guard let self,self.owner == editingOwner,self.rules.indices.contains(self.active),self.rules[self.active].id == editingRuleID,self.rules[self.active].actions.indices.contains(index),self.rules[self.active].actions[index].id == id else { return }
+                    self.rules[self.active].actions[index].targetID = ids[value]; self.commit()
+                })
+                stack.addArrangedSubview(NSTextField(wrappingLabelWithString:speakers.isEmpty ? "Add a speaker in the scene and choose its embedded sound first." : "Speaker volume, looping and range are set in its object properties."))
+            } else if action.kind != .loadScene {
+                stack.addArrangedSubview(target(action.targetID,caption:action.kind == .ifTouch ? "Choose contact…" : "This object") { [weak self] target in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].actions.indices.contains(index), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index].targetID = target; self.commit() })
+            }
+            if action.kind == .loadScene {
+                let picker = GamePopup(["Choose scene…"]+scenes.map(\.name),selected:scenes.firstIndex(where:{ $0.id.uuidString == action.text }).map { $0+1 } ?? 0) { [weak self] value in
+                    guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }
+                    self.rules[self.active].actions[index].text = value == 0 ? nil : self.scenes[value-1].id.uuidString; self.commit()
+                }
+                picker.widthAnchor.constraint(equalToConstant:220).isActive = true; stack.addArrangedSubview(picker)
+                stack.addArrangedSubview(gameLabel("Add more levels with Scenes… in the editor."))
+            }
             if [.move,.position].contains(action.kind) {
                 for (name,key) in [("X",\GameAction.x),("Y",\GameAction.y),("Z",\GameAction.z)] where dimension == .threeD || name != "Z" {
                     stack.addArrangedSubview(gameRow([gameLabel(name),GameNumber(action[keyPath:key]) { [weak self] value in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index][keyPath:key] = value; self.commit() }]))
                 }
-            } else if ![.show,.hide,.destroy,.ifKey,.ifTouch,.stopAnimation].contains(action.kind) {
-                let caption = [.walk,.spriteAnimation].contains(action.kind) ? "Speed multiplier" : "Value"
-                stack.addArrangedSubview(gameRow([gameLabel(caption),GameNumber(action.value) { [weak self] value in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index].value = value; self.commit() }]))
+            } else if ![.show,.hide,.destroy,.ifKey,.ifTouch,.stopAnimation,.loadScene,.playSound,.stopSound].contains(action.kind) {
+                let caption = action.kind == .keyboard ? "Speed · units/sec" : action.kind == .dialogue ? "Show for seconds" : [.walk,.spriteAnimation].contains(action.kind) ? "Speed multiplier" : "Value"
+                let range = action.kind == .keyboard ? 0.1...100.0 : action.kind == .dialogue ? 0.1...3600.0 : -10000.0...10000.0
+                stack.addArrangedSubview(gameRow([gameLabel(caption),GameNumber(action.value,range:range) { [weak self] value in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index].value = value; self.commit() }]))
             }
             if action.kind == .ifKey {
                 let keys = ["movement","space","w","a","s","d","up","down","left","right","e"]
@@ -201,6 +228,16 @@ final class GameLogicPanel: NSView {
             }
             if [.setVariable,.addVariable,.ifVariable].contains(action.kind) {
                 let field = GameText(action.text ?? "health") { [weak self] text in guard let self, self.owner == editingOwner, self.rules.indices.contains(self.active), self.rules[self.active].id == editingRuleID, self.rules[self.active].actions.indices.contains(index), self.rules[self.active].actions[index].id == id else { return }; self.rules[self.active].actions[index].text = text; self.commit() }; stack.addArrangedSubview(gameRow([gameLabel("Variable"),field]))
+            }
+            if action.kind == .dialogue {
+                stack.addArrangedSubview(gameLabel("MESSAGE",strong:true))
+                let message = GameText(action.text ?? "Hello, traveller!",limit:1000,allowEmpty:false) { [weak self] value in
+                    guard let self,self.owner == editingOwner,self.rules.indices.contains(self.active),self.rules[self.active].id == editingRuleID,self.rules[self.active].actions.indices.contains(index),self.rules[self.active].actions[index].id == id else { return }
+                    self.rules[self.active].actions[index].text = value; self.commit()
+                }
+                message.usesSingleLineMode = false; message.maximumNumberOfLines = 0; message.cell?.wraps = true; message.cell?.isScrollable = false
+                message.heightAnchor.constraint(greaterThanOrEqualToConstant:72).isActive = true; stack.addArrangedSubview(message)
+                stack.addArrangedSubview(NSTextField(wrappingLabelWithString:"The target object's name becomes the speaker. Use a timed event or contact entry to trigger it. Literal text only."))
             }
             if action.kind.isCondition { stack.addArrangedSubview(gameLabel("Green output = Yes. Red output = No.")) }
         }
@@ -215,9 +252,16 @@ final class GameLogicPanel: NSView {
 }
 final class GameText: NSTextField, NSTextFieldDelegate {
     var accepted: (String) -> Void
-    init(_ text: String, change: @escaping (String) -> Void) { accepted = change; super.init(frame:.zero); stringValue = text; delegate = self; widthAnchor.constraint(equalToConstant:180).isActive = true }
+    private let limit:Int
+    private let allowEmpty:Bool
+    private var lastAccepted:String
+    init(_ text: String, limit:Int = 128, allowEmpty:Bool = true, change: @escaping (String) -> Void) { accepted = change; self.limit = limit; self.allowEmpty = allowEmpty; self.lastAccepted = text; super.init(frame:.zero); stringValue = text; delegate = self; widthAnchor.constraint(equalToConstant:180).isActive = true }
     required init?(coder:NSCoder) { fatalError() }
-    func controlTextDidEndEditing(_ obj:Notification) { accepted(String(stringValue.prefix(128))) }
+    func controlTextDidEndEditing(_ obj:Notification) {
+        let text = String(stringValue.prefix(limit))
+        guard allowEmpty || !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { stringValue = lastAccepted; NSSound.beep(); return }
+        stringValue = text; lastAccepted = text; accepted(text)
+    }
 }
 
 final class GameGraphCanvas: NSView {

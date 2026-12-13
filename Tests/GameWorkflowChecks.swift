@@ -45,7 +45,7 @@ import Foundation
             let oldPath = root.appendingPathComponent("legacy-\(dimension.rawValue).netvistagame")
             try JSONSerialization.data(withJSONObject:old).write(to:oldPath)
             let migrated = try GameProject.open(oldPath)
-            precondition(migrated.version == 4 && migrated.objects.allSatisfy { $0.scaleX == 1 && $0.scaleY == 1 && $0.scaleZ == 1 && $0.colour == nil })
+            precondition(migrated.version == 7 && migrated.objects.allSatisfy { $0.scaleX == 1 && $0.scaleY == 1 && $0.scaleZ == 1 && $0.colour == nil })
             var bad = game; bad.objects[0].scaleY = 0
             do { try bad.validate(); preconditionFailure("Zero dimension accepted") } catch {}
             bad = game; bad.objects[0].colour = "red;unexpected"

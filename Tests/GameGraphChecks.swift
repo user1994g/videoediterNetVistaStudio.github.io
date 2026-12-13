@@ -25,9 +25,10 @@ import Foundation
             defer { try? FileManager.default.removeItem(at:path) }
             try game.save(to:path); let loaded = try GameProject.open(path); precondition(loaded == game)
             let export = FileManager.default.temporaryDirectory.appendingPathComponent("graph-export-"+UUID().uuidString)
-            do { try GameExporter.export(game,to:export,target:.threeJS); preconditionFailure("Unsupported sprite animation export should explain limitation") } catch {}
-            precondition(!FileManager.default.fileExists(atPath:export.path))
-            print("PASS: \(dimension.rawValue) graph branching, wire order, disconnected nodes, invalid edges, save/load, export limitation")
+            defer { try? FileManager.default.removeItem(at:export) }
+            try GameExporter.export(game,to:export,target:.threeJS)
+            precondition(FileManager.default.fileExists(atPath:export.appendingPathComponent("animation.mjs").path))
+            print("PASS: \(dimension.rawValue) graph branching, wire order, disconnected nodes, invalid edges, save/load, animated source export")
         }
         let set = GameAction(kind:.setVariable,value:5,text:"health")
         let add = GameAction(kind:.addVariable,value:-1,text:"health")
