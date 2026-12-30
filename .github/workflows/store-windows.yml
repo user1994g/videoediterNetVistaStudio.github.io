@@ -1,0 +1,52 @@
+name: Prepare Microsoft Store upload
+
+on:
+  push:
+    branches: [codex/windows-store-submission]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-store:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: cross_platform
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: cross_platform/requirements*.txt
+      - name: Test, freeze and package the Windows editor
+        run: |
+          $identity = Get-Content -LiteralPath ./store_identity.json -Raw | ConvertFrom-Json
+          foreach ($field in 'name', 'publisher', 'display', 'version') {
+            if ($identity.$field -isnot [string] -or [string]::IsNullOrWhiteSpace($identity.$field)) {
+              throw "Missing Store identity field: $field"
+            }
+          }
+          ./build_store.ps1 -IdentityName $identity.name -Publisher $identity.publisher -PublisherDisplayName $identity.display -Version $identity.version
+          $package = Get-Item -LiteralPath "./dist/NetVistaStudio-$($identity.version)-x64.msix"
+          Get-FileHash -Algorithm SHA256 -LiteralPath $package.FullName | Format-List
+      - name: Capture Windows editor screenshots
+        run: ./.build-env/Scripts/python.exe tests/store_screenshots.py dist/store-screenshots
+      - name: Retain submission files for manual review
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetVista-Store-x64
+          path: |
+            cross_platform/dist/NetVistaStudio-*-x64.msix
+            cross_platform/dist/store-screenshots/*.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
