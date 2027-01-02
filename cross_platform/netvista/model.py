@@ -95,6 +95,8 @@ class TimelineClip:
         effects = deepcopy(data.get("effects") or {})
         if not isinstance(transform, dict) or not isinstance(effects, dict):
             raise ValueError("Clip motion and effects must be property objects, not lists or text.")
+        if not isinstance(effects.get("ultraKey", {}), dict) or not isinstance(data.get("colorExtras", {}), dict):
+            raise ValueError("Invalid Ultra Key or colour settings.")
         for key, fallback in [("positionX", 0), ("positionY", 0), ("rotation", 0), ("scale", 1), ("opacity", 1)]:
             if key in transform:
                 transform[key] = finite(transform[key], fallback)

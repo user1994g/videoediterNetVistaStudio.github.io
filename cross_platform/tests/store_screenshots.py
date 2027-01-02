@@ -57,6 +57,25 @@ def main():
             window.refresh_everything()
             window.show()
             window.resize(1600, 1000)
+            window.show_home()
+            app.processEvents()
+            if not window.grab().save(str(destination / "0-Studio.png")):
+                raise RuntimeError("Could not capture Studio Home")
+            for key in ("game", "model", "photo"):
+                panel = window.launch_workspace(key)
+                panel.resize(1600, 1000)
+                if key == "game":
+                    panel.create("3D", True)
+                    panel.saved = panel.project.copy()
+                elif key == "model":
+                    panel.add_dragon()
+                    panel.saved = panel.revision
+                else:
+                    panel.open_project(PORTABLE.parent / "assets" / "home-photo-petals.png")
+                app.processEvents()
+                if not panel.grab().save(str(destination / f"5-{key}.png")):
+                    raise RuntimeError(f"Could not capture {key}")
+                panel.close()
             window.animation_panel.property.setCurrentIndex(
                 window.animation_panel.property.findData("scale"))
             for number, (page, clip) in enumerate(

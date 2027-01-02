@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-__version__ = "1.4.0-beta.7"
+__version__ = "1.5.0"
 
 
 def is_store_package() -> bool:

@@ -13,6 +13,15 @@ APP = "NetVistaStudio.exe"
 TITLE = "NetVista Studio – Video Editor"
 LOGOS = {"StoreLogo.png": 50, "Square44x44Logo.png": 44, "Square150x150Logo.png": 150}
 NS = "http://schemas.microsoft.com/appx/manifest/"
+REQUIRED_ASSETS = (
+    "NetVistaStudio.png", "home-video-coast.png", "home-photo-petals.png", "home-game-world.png",
+    "home-modeling.png", "game-runtime/engine.py", "game-runtime/animation.py", "game-runtime/game.py",
+    "game-runtime/requirements.txt", "game-runtime/index.html", "game-runtime/main.js", "game-runtime/runtime.mjs",
+    "game-runtime/animation.mjs", "game-runtime/skin-three.mjs", "game-runtime/serve.mjs", "game-runtime/package.json",
+    "game-native-runtime/main.cpp", "game-native-runtime/state_check.cpp", "game-native-runtime/runtime.hpp",
+    "game-native-runtime/CMakeLists.txt", "game-native-runtime/THIRD_PARTY_NOTICES.md",
+    "game-native-runtime/licenses/raylib-LICENSE.txt",
+)
 
 
 def manifest(name, publisher, display, version):
@@ -40,7 +49,7 @@ def manifest(name, publisher, display, version):
     app = ET.SubElement(ET.SubElement(package, "Applications"), "Application",
                         Id="NetVistaStudio", Executable=APP, EntryPoint="Windows.FullTrustApplication")
     ET.SubElement(app, "uap:VisualElements", DisplayName=TITLE,
-                  Description="NetVista Studio video editor", BackgroundColor="transparent",
+                  Description="NetVista Studio for video, photos, games and 3D modelling", BackgroundColor="transparent",
                   Square44x44Logo=r"Assets\Square44x44Logo.png",
                   Square150x150Logo=r"Assets\Square150x150Logo.png")
     ET.SubElement(ET.SubElement(package, "Capabilities"), "rescap:Capability", Name="runFullTrust")
@@ -53,10 +62,10 @@ def stage(source, target, xml):
     from PySide6.QtGui import QImage
 
     runtime = source / "_internal"
-    required = [source / APP, runtime / "assets" / "home-video-coast.png",
-                runtime / "assets" / "NetVistaStudio.png"]
-    if not all(p.is_file() for p in required):
-        raise ValueError("Missing Windows executable or bundled assets.")
+    required = [source / APP] + [runtime / "assets" / asset for asset in REQUIRED_ASSETS]
+    for path in required:
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Missing or empty Studio component: {path.name}")
     if len(list((runtime / "imageio_ffmpeg" / "binaries").glob("ffmpeg*.exe"))) != 1:
         raise ValueError("Expected one bundled Windows FFmpeg executable.")
     output = target / "Assets"
@@ -87,9 +96,11 @@ def main():
         package = Path(tmp) / destination.name
         subprocess.run([args.makeappx, "pack", "/d", str(layout), "/p", str(package)], check=True)
         with ZipFile(package) as archive:
-            missing = {APP, "AppxManifest.xml", "AppxBlockMap.xml"} - set(archive.namelist())
+            required = {APP, "AppxManifest.xml", "AppxBlockMap.xml"}
+            required.update(f"_internal/assets/{asset}" for asset in REQUIRED_ASSETS)
+            missing = required - set(archive.namelist())
             if missing or archive.testzip() is not None:
-                raise ValueError("Incomplete or damaged MSIX")
+                raise ValueError(f"Incomplete or damaged MSIX. Missing: {sorted(missing)}")
         package.replace(destination)
     print(f"Microsoft Store upload (unsigned): {destination}")
 

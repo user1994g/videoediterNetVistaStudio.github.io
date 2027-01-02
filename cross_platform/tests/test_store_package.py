@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from netvista import is_store_package
 from netvista.ffmpeg_engine import ffmpeg_executable, FFmpegError
-from store_package import APP, LOGOS, manifest, stage
+from store_package import APP, LOGOS, REQUIRED_ASSETS, manifest, stage
 
 try:
     from PySide6.QtGui import QImage
@@ -49,9 +49,10 @@ class StoreTests(unittest.TestCase):
             target.mkdir()
             assets = source / "_internal" / "assets"
             assets.mkdir(parents=True)
-            for name in ("NetVistaStudio.png", "home-video-coast.png"):
-                (assets / name).touch()
-            (source / APP).touch()
+            for name in REQUIRED_ASSETS:
+                (assets / name).parent.mkdir(parents=True, exist_ok=True)
+                (assets / name).write_bytes(b"fixture")
+            (source / APP).write_bytes(b"fixture")
             (source / "unrelated-project").touch()
             media = Path("_internal/imageio_ffmpeg/binaries/ffmpeg-test.exe")
             (source / media).parent.mkdir(parents=True)
@@ -59,6 +60,11 @@ class StoreTests(unittest.TestCase):
             with patch.object(sys, "platform", "win32"), patch.object(sys, "frozen", True, create=True), \
                     patch.object(sys, "executable", str(target / APP)):
                 self.assertFalse(is_store_package())
+                missing = assets / "game-runtime/engine.py"
+                missing.unlink()
+                with self.assertRaisesRegex(ValueError, "engine.py"):
+                    stage(source, target, manifest("Example.Test", "CN=Test", "Test", "1.0.0.0"))
+                missing.write_bytes(b"fixture")
                 stage(source, target, manifest("Example.Test", "CN=Test", "Test", "1.0.0.0"))
                 self.assertTrue(is_store_package())
                 self.assertFalse((target / "unrelated-project").exists())

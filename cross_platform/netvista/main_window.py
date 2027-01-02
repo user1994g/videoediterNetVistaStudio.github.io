@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal, QMimeData, QSize
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QDrag, QPixmap, QPainter, QFontInfo
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QDrag, QPixmap, QPainter, QFontInfo
+from PySide6.QtWidgets import QColorDialog
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
@@ -24,6 +25,8 @@ from .animation_ui import AnimationPanel
 from .mods import ModCatalog, ModError, ModManager, ModPackage
 from .theme import build_app_style, prepare_native_font_database
 from .timeline import TimelineWidget
+from .studio_home import PROJECTS, StudioHome
+from .video_looks import EFFECTS, EXTRAS, effect_order, key_colour
 from .updater import AvailableUpdate, check_for_update, download_update
 from . import __version__, is_store_package
 
@@ -71,24 +74,6 @@ class InspectorStack(QStackedWidget):
         return QSize(0, 0)
 
 
-class HomeArtwork(QWidget):
-    """Reuse the Mac home photograph without stretching its proportions."""
-    def __init__(self):
-        super().__init__()
-        bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
-        image = bundle / "assets" / "home-video-coast.png"
-        if not image.exists():
-            image = Path(__file__).resolve().parents[2] / "assets" / "home-video-coast.png"
-        self.artwork = QPixmap(str(image))
-        self.setFixedHeight(220)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), Qt.GlobalColor.black)
-        if not self.artwork.isNull():
-            fitted = self.artwork.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                         Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap((self.width() - fitted.width()) // 2, (self.height() - fitted.height()) // 2, fitted)
 
 
 class FramePreview(QWidget):
@@ -138,6 +123,7 @@ class MainWindow(QMainWindow):
         self.export_thread: TaskThread | None = None
         self.update_thread: TaskThread | None = None
         self.autoclicker_window = None
+        self.workspaces: dict[str, QMainWindow] = {}
         self.current_page = "Media"
         self.selected_clip_id: str | None = None
         self._closing = False
@@ -219,7 +205,7 @@ class MainWindow(QMainWindow):
         self.status_label.setObjectName("status")
         layout.addWidget(self.status_label)
         self.editor_root = root
-        self.root_stack = QStackedWidget()
+        self.root_stack = InspectorStack()
         self.root_stack.addWidget(self._home_panel())
         self.root_stack.addWidget(root)
         self.setCentralWidget(self.root_stack)
@@ -245,10 +231,9 @@ class MainWindow(QMainWindow):
         return button
 
     def _home_panel(self) -> QWidget:
-        home = QWidget(objectName="studioHome")
-        column = QVBoxLayout(home)
-        column.setContentsMargins(32, 20, 32, 28)
-        header = QHBoxLayout()
+        bar = QFrame(objectName="homeHeader")
+        header = QHBoxLayout(bar)
+        header.setContentsMargins(20, 10, 20, 10)
         self._brand(header)
         header.addStretch()
         account = QPushButton("Account")
@@ -257,38 +242,59 @@ class MainWindow(QMainWindow):
         update.clicked.connect(self.check_for_updates)
         header.addWidget(account)
         header.addWidget(update)
-        column.addLayout(header)
-        column.addStretch()
-        heading = QLabel("Welcome to your studio.")
-        heading.setStyleSheet("font-size:28px;font-weight:600")
-        column.addWidget(heading)
-        column.addWidget(QLabel("Open the Video Editor or continue a saved project."))
-        card = QGroupBox("VIDEO EDITOR")
-        content = QVBoxLayout(card)
-        content.setContentsMargins(24, 24, 24, 24)
-        content.addWidget(HomeArtwork())
-        detail = QLabel("Your media, a full timeline, motion, effects and colour.\nProjects stay on this computer until you export them.")
-        detail.setWordWrap(True)
-        content.addWidget(detail)
-        actions = QHBoxLayout()
-        for text, callback in [("Open editor", self.show_editor), ("New project", self.new_project), ("Open project…", self.open_project)]:
-            button = QPushButton(text)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
-        content.addLayout(actions)
-        column.addWidget(card)
-        utilities = QHBoxLayout()
-        utilities.addWidget(QLabel("AUTO CLICKER · Timed clicks & editable macros"), 1)
-        autoclicker = QPushButton("Open Auto Clicker")
-        autoclicker.clicked.connect(self.show_autoclicker)
-        utilities.addWidget(autoclicker)
-        column.addLayout(utilities)
-        note = QLabel("Windows / Linux native beta · Video workspace. Mac photo, modelling and game workspaces are not included in this edition yet.")
-        note.setWordWrap(True)
-        note.setObjectName("panelTitle")
-        column.addWidget(note)
-        column.addStretch()
-        return home
+        header.addWidget(QLabel(f"Version {__version__}", objectName="panelTitle"))
+        self.home = StudioHome(bar)
+        self.home.launch.connect(self.launch_workspace)
+        self.home.browse.connect(self.open_project)
+        self.home.open_path.connect(self.open_studio_path)
+        return self.home
+
+    def launch_workspace(self, key: str, path: Path | None = None, *, scan_games=True):
+        if key == "video":
+            return self.show_editor()
+        if key == "clicker":
+            return self.show_autoclicker()
+        # Keep each window alive when returning to Home, including unsaved edits.
+        window = self.workspaces.get(key)
+        if window is None:
+            if key == "photo":
+                from .photo_editor import PhotoEditorWindow
+                window = PhotoEditorWindow(self)
+            elif key == "game":
+                from .game_maker import GameMakerWindow
+                window = GameMakerWindow(self)
+            elif key == "model":
+                from .modeling_ui import ModelingWindow
+                window = ModelingWindow(self)
+            elif key == "runner":
+                from .game_runner import GameRunnerWindow
+                window = GameRunnerWindow(self, scan=scan_games)
+            else:
+                raise ValueError("Unknown workspace")
+            window.on_show_home = self.restore_home
+            window.on_project_saved = self.home.remember
+            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self.workspaces[key] = window
+            window.destroyed.connect(lambda: self.workspaces.pop(key, None))
+        if path is not None:
+            if window.open_project(path) is False:
+                return
+            self.home.remember(path)
+        if window.isMinimized():
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
+    def restore_home(self):
+        self.show_home()
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def show_home(self) -> None:
         if self.autoclicker_window is not None and not self.autoclicker_window.shutdown():
@@ -366,6 +372,7 @@ class MainWindow(QMainWindow):
             button = self._tool_button(title, callback)
             row.addWidget(button)
         options = QMenu(self)
+        options.addAction("New video project…", self.new_project)
         update_label = "Microsoft Store updates…" if is_store_package() else "Check for update…"
         self.update_button = options.addAction(update_label, self.check_for_updates)
         more = QToolButton()
@@ -562,11 +569,27 @@ class MainWindow(QMainWindow):
             reset.clicked.connect(lambda: self.reset_clip_settings("motion"))
             column.addWidget(reset)
         elif page == "Effects":
-            self.blur_slider = self._slider(column, "Blur", 0, 500, 0, self.clip_controls_changed)
-            self.sharpen_slider = self._slider(column, "Sharpen", 0, 400, 0, self.clip_controls_changed)
             self.effects_summary = QLabel("No effects applied")
             self.effects_summary.setWordWrap(True)
             column.addWidget(self.effects_summary)
+            self.key_enabled = QCheckBox("Ultra Key · remove colour")
+            self.key_enabled.clicked.connect(lambda checked: self.change_key(enabled=checked))
+            column.addWidget(self.key_enabled)
+            self.key_button = QPushButton("Choose key colour…")
+            self.key_button.clicked.connect(self.pick_key)
+            column.addWidget(self.key_button)
+            self.tolerance = self._slider(column, "Key tolerance", 0, 100, 50, self.clip_controls_changed)
+            self.softness = self._slider(column, "Edge softness", 0, 100, 0, self.clip_controls_changed)
+            order = QHBoxLayout()
+            self.effect_slot = QComboBox()
+            order.addWidget(self.effect_slot, 1)
+            for shift, name in ((-1, "Earlier"), (1, "Later")):
+                button = self._tool_button(name, lambda _, step=shift: self.move_effect(step))
+                order.addWidget(button)
+            column.addLayout(order)
+            self.look_sliders = {k: self._slider(column, label, 0, high, 0, self.clip_controls_changed)
+                                 for k, (label, _, high, _) in EFFECTS.items()}
+            self.blur_slider, self.sharpen_slider = self.look_sliders["blur"], self.look_sliders["sharpen"]
             reset = QPushButton("Remove effects")
             reset.clicked.connect(lambda: self.reset_clip_settings("effects"))
             column.addWidget(reset)
@@ -585,6 +608,9 @@ class MainWindow(QMainWindow):
             self.contrast_slider = self._slider(column, "Contrast", 0, 300, 100, self.clip_controls_changed)
             self.saturation_slider = self._slider(column, "Saturation", 0, 300, 100, self.clip_controls_changed)
             self.gamma_slider = self._slider(column, "Gamma", 10, 300, 100, self.clip_controls_changed)
+            self.temp_slider = self._slider(column, "Temperature (K)", 2000, 10000, 6500, self.clip_controls_changed)
+            self.grade_sliders = {k: self._slider(column, label, lo, hi, 0, self.clip_controls_changed)
+                                  for k, (label, lo, hi, _) in EXTRAS.items()}
             reset = QPushButton("Reset colour")
             reset.clicked.connect(lambda: self.reset_clip_settings("colour"))
             column.addWidget(reset)
@@ -594,7 +620,7 @@ class MainWindow(QMainWindow):
             column.addWidget(self.audio_target_label)
             self.volume_slider = self._slider(column, "Volume", 0, 200, 100, self.clip_controls_changed)
         elif page == "3D Scene":
-            note = QLabel("3D source references\nOBJ, DAE, GLTF and GLB files can be catalogued here. This portable edition does not render or sculpt them.")
+            note = QLabel("Keep 3D references with your video project. Open the 3D Editor to sculpt a mesh or export an OBJ. References are not rendered into the movie.")
             note.setWordWrap(True)
             column.addWidget(note)
             self.model_list = QListWidget()
@@ -602,6 +628,9 @@ class MainWindow(QMainWindow):
             add_model = QPushButton("Add 3D model")
             add_model.clicked.connect(self.add_3d_model)
             column.addWidget(add_model)
+            model_editor = QPushButton("Open 3D Editor")
+            model_editor.clicked.connect(lambda: self.launch_workspace("model"))
+            column.addWidget(model_editor)
         elif page == "Mods":
             column.addWidget(self._mods_controls())
         elif page == "Export":
@@ -725,7 +754,11 @@ class MainWindow(QMainWindow):
             action = QAction(text, self)
             action.setShortcut(shortcut)
             action.triggered.connect(callback)
-            self.addAction(action)
+            if text == "Open":
+                self.addAction(action)
+            else:
+                action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                self.editor_root.addAction(action)
 
     def status(self, message: str) -> None:
         self.status_label.setText(message)
@@ -1095,6 +1128,34 @@ class MainWindow(QMainWindow):
         self.timeline.selected_id = created[0]
         self.timeline_changed()
 
+    def change_key(self, **updates):
+        clip = self.project.clip(self.selected_clip_id)
+        if clip and clip.kind == "video":
+            self.remember_edit()
+            clip.effects.setdefault("ultraKey", {}).update(updates)
+            self.timeline_changed()
+
+    def pick_key(self):
+        clip = self.project.clip(self.selected_clip_id)
+        if clip and clip.kind == "video":
+            initial = QColor(*key_colour(clip.effects.get("ultraKey", {})))
+            colour = QColorDialog.getColor(initial, self, "Remove this colour")
+            if colour.isValid():
+                self.change_key(enabled=True, keyRed=colour.redF(), keyGreen=colour.greenF(), keyBlue=colour.blueF())
+
+    def move_effect(self, step):
+        clip = self.project.clip(self.selected_clip_id)
+        if not clip or clip.kind != "video":
+            return
+        current = self.effect_slot.currentIndex()
+        target = current + step
+        order = effect_order(clip)
+        if current >= 0 and 0 <= target < len(order):
+            self.remember_edit()
+            order[current], order[target] = order[target], order[current]
+            clip.effects["effectOrder"] = order
+            self.timeline_changed()
+
     def reset_clip_settings(self, group: str) -> None:
         clip = self.project.clip(self.selected_clip_id)
         if clip is None:
@@ -1105,9 +1166,14 @@ class MainWindow(QMainWindow):
             clip.transform.update(positionX=0, positionY=0, rotation=0, scale=1, opacity=1)
             for prop in ("positionX","positionY","rotation","scale","opacity"): clip.animation.clear(prop)
         elif group == "effects":
-            clip.effects.update(blurRadius=0, sharpenAmount=0)
+            clip.effects.update({field: 0 for _, field, _, _ in EFFECTS.values()})
+            if "ultraKey" in clip.effects:
+                clip.effects["ultraKey"]["enabled"] = False
         elif group == "colour":
             clip.brightness, clip.contrast, clip.saturation, clip.gamma = 0, 1, 1, 1
+            clip.temperature = 6500
+            if "colorExtras" in clip.raw:
+                clip.raw["colorExtras"].update({key: 0 for key in EXTRAS})
             for prop in ("brightness","contrast","saturation"): clip.animation.clear(prop)
         self.timeline_changed()
 
@@ -1124,9 +1190,16 @@ class MainWindow(QMainWindow):
     def load_clip_controls(self) -> None:
         clip = self.project.clip(self.selected_clip_id)
         self.selection_label.setText(clip.name if clip else "No timeline clip selected")
+        visual = clip is not None and clip.kind == "video"
+        self.key_enabled.setEnabled(visual)
+        self.key_button.setEnabled(visual)
+        self.effect_slot.setEnabled(visual)
+        key = clip.effects.get("ultraKey", {}) if visual else {}
+        self.key_enabled.setChecked(key.get("enabled") is True)
+        self.key_button.setText("Key colour   #%02X%02X%02X" % key_colour(key))
         for slider in self.property_sliders:
-            slider.setEnabled(clip is not None)
-            slider.readout.setEnabled(clip is not None)
+            slider.setEnabled(visual)
+            slider.readout.setEnabled(visual)
         audio_clip = self.audio_clip_for_selection()
         self.volume_slider.setEnabled(audio_clip is not None)
         self.volume_slider.readout.setEnabled(audio_clip is not None)
@@ -1135,34 +1208,47 @@ class MainWindow(QMainWindow):
             self.audio_target_label.setText(f"{prefix}: {audio_clip.name}")
         else:
             self.audio_target_label.setText("Select a green audio clip, or its linked video, to adjust sound.")
-        if not clip:
-            self.effects_summary.setText("Select a clip to edit its effects.")
+        if not visual:
+            self.effect_slot.clear()
+            self.effects_summary.setText("Select a video clip to edit its effects.")
             self.animation_panel.context(None,1,0)
-            return
+            if not clip:
+                return
         source_time = self.clip_source_time(clip)
         values = [(self.scale_slider, clip.value("scale",source_time) * 100),
                   (self.position_x_slider, clip.value("positionX",source_time) * 100),
                   (self.position_y_slider, clip.value("positionY",source_time) * 100),
                   (self.rotation_slider, clip.value("rotation",source_time)),
                   (self.opacity_slider, clip.value("opacity",source_time) * 100),
-                  (self.blur_slider, finite(clip.effects.get("blurRadius")) * 10),
-                  (self.sharpen_slider, finite(clip.effects.get("sharpenAmount")) * 100),
+                  (self.tolerance, finite(key.get("tolerance"), .5) * 100),
+                  (self.softness, finite(key.get("soften")) * 100),
+                  (self.temp_slider, finite(clip.temperature, 6500)),
                   (self.brightness_slider, clip.value("brightness",source_time) * 100),
                   (self.contrast_slider, clip.value("contrast",source_time) * 100),
                   (self.saturation_slider, clip.value("saturation",source_time) * 100),
                   (self.gamma_slider, finite(clip.gamma, 1) * 100),
                   (self.volume_slider, finite(audio_clip.volume, 1) * 100 if audio_clip else 100)]
+        extras = clip.raw.get("colorExtras", {})
+        values.extend((slider, finite(extras.get(k)) * EXTRAS[k][3]) for k, slider in self.grade_sliders.items())
+        values.extend((slider, finite(clip.effects.get(EFFECTS[k][1])) * EFFECTS[k][3])
+                      for k, slider in self.look_sliders.items())
         for slider, value in values:
             if slider:
                 if slider.isSliderDown(): continue
                 value = int(max(slider.minimum(), min(slider.maximum(), value)))
                 slider.blockSignals(True); slider.setValue(value); slider.blockSignals(False)
                 slider.readout.blockSignals(True); slider.readout.setValue(value); slider.readout.blockSignals(False)
-        active = []
-        if finite(clip.effects.get("blurRadius")):
-            active.append("Blur")
-        if finite(clip.effects.get("sharpenAmount")):
-            active.append("Sharpen")
+        if not visual:
+            return
+        order = effect_order(clip)
+        if order != [self.effect_slot.itemData(i) for i in range(self.effect_slot.count())]:
+            selected = self.effect_slot.currentData()
+            self.effect_slot.clear()
+            for k in order:
+                self.effect_slot.addItem(EFFECTS[k][0], k)
+            self.effect_slot.setCurrentIndex(order.index(selected) if selected in order else 0)
+        active = ["Ultra Key"] if self.key_enabled.isChecked() else []
+        active.extend(EFFECTS[k][0] for k in order if finite(clip.effects.get(EFFECTS[k][1])))
         self.effects_summary.setText("Applied: " + " + ".join(active) if active else "No effects applied")
         self.animation_panel.context(clip,self.project.clip_duration(clip),source_time)
 
@@ -1274,18 +1360,29 @@ class MainWindow(QMainWindow):
             (self.rotation_slider, "transform", "rotation", 1),
             (self.scale_slider, "transform", "scale", 100),
             (self.opacity_slider, "transform", "opacity", 100),
-            (self.blur_slider, "effects", "blurRadius", 10),
-            (self.sharpen_slider, "effects", "sharpenAmount", 100),
+            (self.tolerance, "ultraKey", "tolerance", 100),
+            (self.softness, "ultraKey", "soften", 100),
+            (self.temp_slider, None, "temperature", 1),
             (self.brightness_slider, None, "brightness", 100),
             (self.contrast_slider, None, "contrast", 100),
             (self.saturation_slider, None, "saturation", 100),
             (self.gamma_slider, None, "gamma", 100),
             (self.volume_slider, None, "volume", 100),
         ]
+        properties.extend((slider, "effects", EFFECTS[k][1], EFFECTS[k][3]) for k, slider in self.look_sliders.items())
+        properties.extend((slider, "colorExtras", k, EXTRAS[k][3]) for k, slider in self.grade_sliders.items())
         for slider, group, key, divisor in properties:
             if changed is slider:
                 value = slider.value() / divisor
                 animation = None
+                if group == "ultraKey":
+                    current = clip.effects.get(group, {}).get(key, .5 if key == "tolerance" else 0)
+                elif group == "colorExtras":
+                    current = clip.raw.get(group, {}).get(key, 0)
+                elif group is None:
+                    current = getattr(clip, key)
+                else:
+                    current = getattr(clip, group).get(key, PROPERTIES[key][3] if key in PROPERTIES else 0)
                 if key in PROPERTIES and (clip.animation.frames(key) or self.animation_panel.auto.isChecked()):
                     animation = deepcopy(clip.animation)
                     here = next((frame for frame in animation.frames(key) if abs(frame["time"]-source_time)<1/60),None)
@@ -1294,12 +1391,14 @@ class MainWindow(QMainWindow):
                         self.project.validate_clip_animation(clip.id,animation)
                     except ValueError as error: self.status(str(error)); return
                     if animation == clip.animation: return
-                elif value == (getattr(clip,key) if group is None else finite(getattr(clip,group).get(key),PROPERTIES[key][3] if key in PROPERTIES else 0)):
+                elif value == finite(current):
                     return
                 if changed.isSliderDown():
                     if not self._property_gesture[4]: self.history.remember(self.project); self._property_gesture[4] = True
                 else: self.remember_edit()
                 if animation is not None: clip.animation = animation
+                elif group == "ultraKey": clip.effects.setdefault(group, {})[key] = value
+                elif group == "colorExtras": clip.raw.setdefault(group, {})[key] = value
                 elif group is None: setattr(clip,key,value)
                 else: getattr(clip,group)[key] = value
                 break
@@ -1638,6 +1737,7 @@ class MainWindow(QMainWindow):
             return
         try:
             saved = self.project.save(path)
+            self.home.remember(saved)
             self.project_dirty = False; self.setWindowTitle(f"NetVista Studio — {self.project.title}")
             self.status(f"Saved {saved.name}")
         except Exception as error:
@@ -1645,8 +1745,22 @@ class MainWindow(QMainWindow):
 
     def open_project(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open project", str(Path.home() / "Downloads"),
-                                              "NetVista Studio Project (*.netvistastudio);;All files (*)")
+                                              "Studio projects (*.netvistastudio *.netvistaphoto *.netvistagame *.netvistamodel);;All files (*)")
         if not path:
+            return
+        self.open_studio_path(path)
+
+    def open_studio_path(self, path: str) -> None:
+        target = Path(path)
+        key = PROJECTS.get(target.suffix.lower())
+        if key is None or not target.is_file():
+            QMessageBox.warning(self, "Open project", "Choose an existing NetVista video, photo, game or model project.")
+            return
+        if key != "video":
+            try:
+                self.launch_workspace(key, target)
+            except Exception as error:
+                QMessageBox.critical(self, "Could not open project", str(error))
             return
         if not self.confirm_discard():
             return
@@ -1665,6 +1779,7 @@ class MainWindow(QMainWindow):
             self.timeline.set_playhead(0)
             self.project_dirty = False; self.selected_clip_id = None; self.preview_path = None
             self.refresh_everything(); self.status(f"Opened {Path(path).name}")
+            self.home.remember(path)
             if self.project.timeline:
                 self.frame_timer.start()
         except Exception as error:
@@ -1688,6 +1803,10 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, event: QDropEvent) -> None:
         paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if len(paths) == 1 and Path(paths[0]).suffix.lower() in PROJECTS:
+            self.open_studio_path(paths[0])
+            event.acceptProposedAction()
+            return
         mod_paths = [path for path in paths if self.mod_manager.is_package_source(path)]
         media_paths = [path for path in paths if path not in mod_paths]
         if mod_paths:
@@ -1712,6 +1831,10 @@ class MainWindow(QMainWindow):
                 self.save_project()
                 if self.project_dirty:
                     event.ignore(); return
+        for editor in list(self.workspaces.values()):
+            if not editor.close():
+                event.ignore()
+                return
         self._closing = True
         if self.autoclicker_window is not None:
             self.autoclicker_window.close()

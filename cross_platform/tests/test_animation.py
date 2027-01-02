@@ -16,6 +16,29 @@ from netvista.ffmpeg_engine import ExportOptions, ExportProcess, ffmpeg_executab
 
 
 class SourceAnimationTests(unittest.TestCase):
+    def test_key_uses_ungraded_source_for_preview_and_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ffmpeg = ffmpeg_executable()
+            project = Project()
+            for number, colour in enumerate(("blue", "lime")):
+                source = str(root / f"{colour}.mp4")
+                subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
+                                f"color={colour}:s=160x90:d=1:r=20", "-c:v", "libx264", source], check=True)
+                asset = project.add_asset(source, "video", 1, False)
+                clip = project.clip(project.add_to_timeline(asset, start=0, video_track=number)[0])
+            clip.effects.update(ultraKey={"enabled": True}, monochromeAmount=1,
+                                sepiaAmount=.5, vignetteIntensity=.25)
+            clip.raw["colorExtras"] = dict(exposure=.2, tint=10, hue=80, vibrance=.1)
+            output, preview = str(root / "key.mp4"), str(root / "key.png")
+            ExportProcess().run(project, ExportOptions(output, 320, 180, 20, "H.264", include_audio=False))
+            render_frame(project, .3, preview)
+            for path in (output, preview):
+                raw = subprocess.check_output([ffmpeg, "-loglevel", "error", "-i", path, "-frames:v", "1",
+                                               "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+                self.assertGreater(raw[2], 215)
+                self.assertLess(max(raw[:2]), 28)
+
     def test_all_five_curves_use_the_original_source_clock(self):
         expected = {"hold": 0, "linear": .25, "easeIn": .015625,
                     "easeOut": .578125, "easeInOut": .15625}

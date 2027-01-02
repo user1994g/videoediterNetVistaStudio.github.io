@@ -72,6 +72,32 @@ class NativeWorkspaceTests(unittest.TestCase):
             launch.assert_called_once()
             self.assertEqual(launch.call_args.args[0].toString(), "ms-windows-store://downloadsandupdates")
 
+    def test_key_and_look_controls_keep_mac_settings(self):
+        w = self.window
+        asset = w.project.add_asset("clip.mp4", "video", 3, False)
+        video = w.project.add_to_timeline(asset)[0]
+        clip = w.project.clip(video)
+        clip.raw["colorExtras"] = {"gradeNodes": [{"name": "Preserve"}]}
+        w.show_page("Effects")
+        w.select_clip(video)
+        w.key_enabled.click()
+        w.softness.setValue(20)
+        w.look_sliders["sepia"].setValue(50)
+        w.effect_slot.setCurrentIndex(1)
+        w.move_effect(-1)
+        self.assertEqual(clip.effects["effectOrder"][0], "sepia")
+        self.assertEqual(clip.effects["ultraKey"]["soften"], .2)
+        self.assertTrue(clip.effects["ultraKey"]["enabled"])
+        self.assertEqual(clip.effects["sepiaAmount"], .5)
+        w.show_page("Color")
+        w.grade_sliders["exposure"].setValue(25)
+        self.assertEqual(clip.to_dict()["colorExtras"]["exposure"], .25)
+        w.reset_clip_settings("colour")
+        self.assertEqual(clip.raw["colorExtras"]["gradeNodes"], [{"name": "Preserve"}])
+        w.reset_clip_settings("effects")
+        self.assertFalse(clip.effects["ultraKey"]["enabled"])
+        self.assertEqual(clip.effects["sepiaAmount"], 0)
+
     def test_native_typography_has_real_ascii_glyphs(self):
         # A headless Windows font database with no fonts draws boxes for even
         # ASCII and doubles size hints. A layout pass is meaningless in that

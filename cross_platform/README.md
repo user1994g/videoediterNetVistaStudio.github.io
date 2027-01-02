@@ -4,6 +4,21 @@ This is the native desktop Windows/Linux edition of NetVista Studio. It uses Qt 
 
 ## What works
 
+- Studio Home includes Video Editor, Photo Editor, Game Maker, Game Runner,
+  3D Editor and Auto Clicker. Return Home to switch tools, or open a saved
+  project by extension. Clear recent list forgets local paths, not files.
+- Photo Editor: blank canvases, layer and mask painting, sampled ABR tips,
+  selections, transforms, adjustments, .netvistaphoto v2 and PNG/JPEG export.
+- Game Maker: empty or two-level starter projects in 2D or 3D, sprite/OBJ
+  assets, playable rules, animated characters, local .netvistagame projects,
+  and Python, Three.js or C++ source export. Build C++ externally; Studio
+  does not compile or run embedded C++ code when opening a project.
+- Game Runner: open the Steam client, filter installed games, install/play
+  by ID, or on Windows select and confirm a trusted local game executable.
+  Installed titles are not an ownership check. Steam handles sign-in and licensing.
+- 3D Editor: sculpt, extrude, subdivide, run a physics preview, save
+  .netvistamodel and exchange OBJ geometry.
+
 - Open **Auto Clicker** from Studio Home in this same application. Configure
   timed clicks or editable click/key/wait macros, save/load `.netvistamacro`
   files, and return using Studio Home. No separate utility install is needed.
@@ -81,6 +96,9 @@ The portable edition seeks and renders only active source frames for paused
 slider edits and scrubbing. It renders a full FFmpeg movie proxy when playback
 is requested, so a complex timeline can take a moment before playing. The Mac
 edition uses its AVFoundation live compositor. Animated SceneKit 3D editing,
-maps, physics, rig posing and the photo/game/model editors remain Mac-specific;
-this edition preserves scenes and model references without rendering them. The
+maps and rig posing inside the video timeline remain Mac-specific;
+this edition preserves video scenes and model references without rendering them.
+The separate model and game viewports use software projection. Colour and
+keying use FFmpeg, not the full Mac grading nodes or AI segmentation.
+The
 `.netvistamod` manifest format is shared; see [`../MODDING.md`](../MODDING.md).

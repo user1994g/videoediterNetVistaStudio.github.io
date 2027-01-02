@@ -17,6 +17,7 @@ from typing import Callable
 
 from . import is_store_package
 from .model import Project, TimelineClip, finite
+from .video_looks import key_filter, look_filters
 
 
 RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
@@ -137,6 +138,11 @@ def _clip_filter(clip: TimelineClip, index: int, project: Project, width: int, h
     animated_scale = bool(clip.animation.frames("scale"))
     if not animated_scale:
         chain.append(f"scale={fit_w}:{fit_h}:force_original_aspect_ratio=decrease")
+    matte = key_filter(clip)
+    if matte:
+        # Sample the ungraded source. Grading the foreground should never
+        # change the background colour being keyed out.
+        chain.append(f"split=2[raw{index}][grade{index}];[raw{index}]{matte},alphaextract[mask{index}];[grade{index}]null")
     if any(clip.animation.frames(prop) for prop in ("brightness", "contrast", "saturation")):
         b = _animated_expression(clip, "brightness", source_clock, -1, 1)
         c = _animated_expression(clip, "contrast", source_clock, 0, 4)
@@ -144,13 +150,10 @@ def _clip_filter(clip: TimelineClip, index: int, project: Project, width: int, h
         chain.append(f"eq=brightness='{b}':contrast='{c}':saturation='{s}':gamma={gamma:.4f}:eval=frame")
     else:
         chain.append(f"eq=brightness={brightness:.4f}:contrast={contrast:.4f}:saturation={saturation:.4f}:gamma={gamma:.4f}")
-    blur = max(0.0, min(50.0, finite(clip.effects.get("blurRadius"))))
-    sharpen = max(0.0, min(4.0, finite(clip.effects.get("sharpenAmount"))))
-    if blur:
-        chain.append(f"gblur=sigma={blur:.4f}")
-    if sharpen:
-        chain.append(f"unsharp=5:5:{sharpen:.4f}:5:5:0")
+    chain.extend(look_filters(clip))
     chain.append("format=rgba")
+    if matte:
+        chain[-1] += f"[paint{index}];[paint{index}][mask{index}]alphamerge,format=rgba"
     if animated_scale:
         scale = _animated_expression(clip, "scale", source_clock, .01, 8)
         max_scale = max([transform_scale] + [max(.01, min(8, frame["value"])) for frame in clip.animation.frames("scale")])
