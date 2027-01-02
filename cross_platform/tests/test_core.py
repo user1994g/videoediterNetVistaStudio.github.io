@@ -13,11 +13,40 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(ROOT))
 
-from netvista.ffmpeg_engine import ExportOptions, ExportProcess, build_command, ffmpeg_executable, probe_media, render_frame
+from netvista.ffmpeg_engine import (ExportOptions, ExportProcess, FFmpegError, _command_filters,
+                                   build_command, ffmpeg_executable, probe_media, render_frame)
 from netvista.model import Project, ProjectHistory, TimelineClip, path_from_url
 
 
 class PortableCoreTests(unittest.TestCase):
+    def test_windows_build_reads_utf8_before_regression_tests(self):
+        script = (ROOT / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertLess(script.index('$env:PYTHONUTF8 = "1"'), script.index("-m unittest"))
+
+    @patch.object(sys, "platform", "win32")
+    def test_windows_filter_script_counts_quoted_paths_and_utf16(self):
+        inputs = ["-i", "C:/My movies/🎥.mp4"] * 100
+        command = ["ffmpeg.exe", *inputs, "-filter_complex", "", "out.mp4"]
+        graph = "x" * (32767 - len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 + 2)
+        command[-2] = graph
+        self.assertLess(len(subprocess.list2cmdline(command)), 32767)
+        with _command_filters(command) as prepared:
+            self.assertEqual(prepared[-3], "-filter_complex_script")
+            script = Path(prepared[-2])
+            self.assertEqual(script.read_text(encoding="utf-8"), graph)
+        self.assertFalse(script.exists())
+        self.assertEqual(command[-2], graph)
+        command[-2] = graph[:-1]
+        with _command_filters(command) as prepared:
+            self.assertIs(prepared, command)
+
+    @patch.object(sys, "platform", "win32")
+    def test_windows_reports_oversized_input_paths_after_spilling_graph(self):
+        command = ["ffmpeg.exe", *(["-i", "C:/My movies/clip.mp4"] * 1500), "-filter_complex", "null", "out.mp4"]
+        with self.assertRaisesRegex(FFmpegError, "input paths"):
+            with _command_filters(command):
+                self.fail("Windows cannot run this command")
+
     def test_mac_source_file_url_decodes_spaces(self):
         self.assertTrue(path_from_url("file:///tmp/My%20Film.mov").endswith("My Film.mov"))
         self.assertEqual(path_from_url("/tmp/My Film.mov"), "/tmp/My Film.mov")

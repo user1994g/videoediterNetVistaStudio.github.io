@@ -1,4 +1,6 @@
 $ErrorActionPreference = "Stop"
+# Regression checks read UTF-8 source files even on legacy Windows code pages.
+$env:PYTHONUTF8 = "1"
 Set-Location $PSScriptRoot
 function Assert-NativeSuccess($step) {
   if ($LASTEXITCODE -ne 0) { throw "$step failed with exit code $LASTEXITCODE." }

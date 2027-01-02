@@ -238,6 +238,11 @@ def build_command(project: Project, options: ExportOptions) -> list[str]:
     return command
 
 
+def _windows_command_too_long(command: list[str]) -> bool:
+    # CreateProcessW allows 32,767 UTF-16 code units, including the final NUL.
+    return sys.platform == "win32" and len(subprocess.list2cmdline(command).encode("utf-16-le")) >= 32767 * 2
+
+
 @contextmanager
 def _command_filters(command: list[str]):
     """Long keyframe graphs must not exceed Windows/Linux argument limits."""
@@ -245,11 +250,15 @@ def _command_filters(command: list[str]):
         yield command; return
     index = command.index("-filter_complex")
     graph = command[index+1]
-    if len(graph.encode("utf-8")) < 60000:
+    if len(graph.encode("utf-8")) < 60000 and not _windows_command_too_long(command):
         yield command; return
     with tempfile.TemporaryDirectory(prefix="netvista-filter-") as directory:
-        path = Path(directory) / "animation.ffscript"; path.write_text(graph,encoding="utf-8")
-        prepared = command.copy(); prepared[index:index+2] = ["-filter_complex_script",str(path)]
+        path = Path(directory) / "animation.ffscript"
+        path.write_text(graph, encoding="utf-8")
+        prepared = command.copy()
+        prepared[index:index+2] = ["-filter_complex_script", str(path)]
+        if _windows_command_too_long(prepared):
+            raise FFmpegError("Too many input paths for Windows. Shorten the media paths or export fewer clips at once.")
         yield prepared
 
 
