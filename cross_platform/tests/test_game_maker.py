@@ -100,7 +100,9 @@ class GameDataTests(unittest.TestCase):
             export_game(doc,"C++",target)
         self.assertEqual((target/"scripts/script_0.cpp").read_text(),TEMPLATE)
         self.assertTrue((target/"licenses/raylib-LICENSE.txt").exists())
-        compiler = shutil.which("clang++") or shutil.which("g++")
+        # Prefer MinGW on Windows: the runner's standalone Clang can be older
+        # than the minimum version required by its installed Visual Studio STL.
+        compiler = shutil.which("g++") or shutil.which("clang++")
         if compiler:
             # Syntax check only the above local test fixture. Never build an opened project.
             subprocess.run([compiler,"-std=c++17","-fsyntax-only","-I.","project_data.cpp",
@@ -148,7 +150,10 @@ class GameWorkspaceTests(unittest.TestCase):
         w.toggle_play()
         self.assertTrue(w.view.runtime)
         QTest.keyPress(w.view,Qt.Key.Key_D)
-        w.view.tick()
+        self.assertIn("d", w.view.keys)
+        # Keyboard and timer callbacks can share a clock tick on Windows.
+        with patch("netvista.game_maker_stage.monotonic", return_value=w.view.last + 1/60):
+            w.view.tick()
         self.assertGreater(w.view.runtime.objects[0]["x"],0)
         QTest.keyRelease(w.view,Qt.Key.Key_D)
         QTest.keyClick(w.view,Qt.Key.Key_Escape)
@@ -180,7 +185,9 @@ class GameWorkspaceTests(unittest.TestCase):
         self.assertEqual(w.current["x"],2)
         w.toggle_play()
         QTest.keyPress(w.view,Qt.Key.Key_W)
-        w.view.tick()
+        self.assertIn("w", w.view.keys)
+        with patch("netvista.game_maker_stage.monotonic", return_value=w.view.last + 1/60):
+            w.view.tick()
         w.view.repaint()
         self.assertLess(w.view.runtime.objects[0]["z"],0)
         w.toggle_play()
